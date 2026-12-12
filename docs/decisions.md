@@ -1,0 +1,105 @@
+# PyCFrame — Design Decisions
+
+This document records the design decisions taken for PyCFrame, a Python tool
+that generates C modules to pack and unpack application-level serial protocol
+messages from a single message-format description.
+
+Each entry states what was decided. Decisions still open are listed at the end.
+
+## 1. Project and repository
+
+| ID | Decision | Date |
+|----|----------|------|
+| D-001 | Project name: **PyCFrame**. Repository and package name: `pycframe`. | 2026-12-12 |
+| D-002 | Public repository on GitHub, MIT license. | 2026-12-12 |
+| D-003 | Branching model: **GitFlow** (`main`, `develop`, `feature/*`, `release/*`, `hotfix/*`). `develop` is the default branch on GitHub. | 2026-12-12 |
+
+## 2. Message description
+
+| ID | Decision | Date |
+|----|----------|------|
+| D-010 | Messages are described as **Python classes** (first front-end). The detailed class design is still open. | 2026-12-12 |
+| D-011 | A **YAML** front-end is kept possible for the future. The C generator must not depend on the Python classes directly: front-ends fill a neutral internal model, and the C back-end reads only that model. | 2026-12-12 |
+
+```
+Python classes ─┐
+                ├─►  Internal model  ─►  C generator (.h / .c)
+YAML (future) ──┘
+```
+
+## 3. Scope of v1
+
+| ID | Area | Included in v1 | Date |
+|----|------|----------------|------|
+| D-020 | Types | Integers `u8`..`u64` / `i8`..`i64`, `float32` / `float64`, enums, bool | 2026-12-12 |
+| D-021 | Structures | Fixed-size arrays; variable-length arrays (length taken from another field, with a declared maximum); nested structs and shared headers | 2026-12-12 |
+| D-022 | Encoding | Endianness (default with per-field override); bitfields (including fields that cross byte boundaries, configurable bit order); constants and magic values (written on pack, checked on unpack); padding and reserved fields | 2026-12-12 |
+| D-023 | Message level | CRC / checksum; dispatch by message ID; physical scaling (`raw × factor + offset`) | 2026-12-12 |
+| D-024 | Scaling | The C struct holds the **raw** integer value. The generator emits `_to_phys()` / `_from_phys()` conversion functions, so no FPU is needed for pack/unpack. | 2026-12-12 |
+
+Deferred after v1:
+
+- `char` and strings (semantics to be defined if needed)
+- Conditional fields / discriminated unions
+- Framing and byte stuffing (SLIP, COBS, DLE)
+
+## 4. Generated C code
+
+| ID | Decision | Date |
+|----|----------|------|
+| D-030 | Language standard: **C99** (`stdint.h`, `stdbool.h`). | 2026-12-12 |
+| D-031 | API: functions return a `pcf_status_t`; lengths are returned through an output parameter. Each message also gets `*_MIN_SIZE` and `*_MAX_SIZE` constants for static buffer sizing. | 2026-12-12 |
+| D-032 | Status codes (see below). | 2026-12-12 |
+| D-033 | Embedded constraints: no dynamic allocation (`malloc` / `free`); no `memcpy` of structs onto the buffer (every field is serialized byte by byte, independent of CPU padding and endianness); no recursion; no mutable global state (reentrant code). | 2026-12-12 |
+| D-034 | Coding rules: **inspired by MISRA C:2012**. The main rules are followed; compliance is not guaranteed and not checked automatically. | 2026-12-12 |
+| D-035 | File layout: one `.h` / `.c` pair **per protocol**, holding all its messages (e.g. `telemetry_proto.h` / `telemetry_proto.c`). | 2026-12-12 |
+| D-036 | A separate, hand-written runtime `pcf_runtime.h` / `pcf_runtime.c` (status codes, CRC routines, endianness helpers), written once and shared by all protocols. It is not regenerated. | 2026-12-12 |
+| D-037 | Naming scheme (see below). | 2026-12-12 |
+
+### API shape (D-031)
+
+```c
+pcf_status_t telemetry_status_pack  (const telemetry_status_t *msg,
+                                     uint8_t *buf, size_t buf_len,
+                                     size_t *out_len);
+
+pcf_status_t telemetry_status_unpack(telemetry_status_t *msg,
+                                     const uint8_t *buf, size_t buf_len,
+                                     size_t *consumed);
+```
+
+### Status codes (D-032)
+
+```c
+typedef enum {
+    PCF_OK = 0,
+    PCF_ERR_NULL_PTR,        /* NULL pointer passed to the API */
+    PCF_ERR_BUF_TOO_SMALL,   /* buffer too small (pack) or truncated data (unpack) */
+    PCF_ERR_BAD_CONST,       /* sync / magic / ID mismatch */
+    PCF_ERR_BAD_CRC,         /* wrong CRC / checksum */
+    PCF_ERR_LEN_OVERFLOW,    /* variable-length array above its maximum */
+    PCF_ERR_BAD_ENUM,        /* value not allowed for an enum */
+    PCF_ERR_UNKNOWN_ID,      /* dispatch: unknown message ID */
+    PCF_ERR_GENERIC          /* unclassified error */
+} pcf_status_t;
+```
+
+### Naming scheme (D-037)
+
+Pattern: `<protocol>_<message>_<action>`. Types and functions are lowercase,
+constants are uppercase. The protocol prefix is configurable (e.g. `tlm_`
+instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
+
+| Kind | Example |
+|------|---------|
+| Type | `telemetry_status_t` |
+| Functions | `telemetry_status_pack()`, `telemetry_status_unpack()` |
+| Scaling | `telemetry_status_voltage_to_phys()` |
+| Constants | `TELEMETRY_STATUS_MIN_SIZE`, `TELEMETRY_STATUS_MAX_SIZE`, `TELEMETRY_STATUS_ID` |
+| Dispatch | `telemetry_dispatch()` |
+| Runtime | `pcf_status_t`, `PCF_OK`, `pcf_crc16_ccitt()` |
+
+## 5. Open decisions
+
+- Detailed design of the Python description classes.
+- Structure of the Python project (layout, tooling, supported Python versions).
