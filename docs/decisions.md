@@ -21,6 +21,7 @@ Each entry states what was decided. Decisions still open are listed at the end.
 | D-010 | Messages are described as **Python classes** (first front-end). The detailed class design is still open. | 2026-12-12 |
 | D-011 | A **YAML** front-end is kept possible for the future. The C generator must not depend on the Python classes directly: front-ends fill a neutral internal model, and the C back-end reads only that model. | 2026-12-12 |
 | D-012 | Base types of the internal model are named `u8`..`u64`, `i8`..`i64`, `f32`, `f64` and `bool8` (one byte on the wire). They are immutable and carry no endianness. | 2026-12-13 |
+| D-013 | An enum always declares its integer base type, which fixes its size on the wire. Values must fit the base type and be unique; names must be valid C identifiers and differ by more than case. | 2026-12-13 |
 
 ```
 Python classes ─┐
@@ -56,6 +57,7 @@ Deferred after v1:
 | D-035 | File layout: one `.h` / `.c` pair **per protocol**, holding all its messages (e.g. `telemetry_proto.h` / `telemetry_proto.c`). | 2026-12-12 |
 | D-036 | A separate, hand-written runtime `pcf_runtime.h` / `pcf_runtime.c` (status codes, CRC routines, endianness helpers), written once and shared by all protocols. It is not regenerated. | 2026-12-12 |
 | D-037 | Naming scheme (see below). | 2026-12-12 |
+| D-038 | Enum fields are stored in the C struct as the **fixed-width integer** of their base type (e.g. `uint8_t`), with one constant per value. No C `enum` is used for them, because its size depends on the compiler. | 2026-12-13 |
 
 ### API shape (D-031)
 

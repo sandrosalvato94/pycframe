@@ -3,7 +3,7 @@ from dataclasses import FrozenInstanceError
 import pytest
 
 from pycframe import types
-from pycframe.types import Kind
+from pycframe.types import EnumType, Kind
 
 
 @pytest.mark.parametrize(
@@ -58,3 +58,55 @@ def test_non_integer_types_have_no_range(base_type):
 def test_base_types_are_immutable():
     with pytest.raises(FrozenInstanceError):
         types.u8.size = 2
+
+
+def test_enum_uses_its_base_type():
+    mode = EnumType("mode", types.u16, {"IDLE": 0, "RUN": 1, "FAULT": 0x10})
+    assert mode.size == 2
+    assert mode.c_type == "uint16_t"
+    assert dict(mode.values) == {"IDLE": 0, "RUN": 1, "FAULT": 0x10}
+
+
+@pytest.mark.parametrize(
+    ("base", "values"),
+    [
+        (types.u8, {"LOW": 0, "HIGH": 255}),
+        (types.i8, {"LOW": -128, "HIGH": 127}),
+        (types.u64, {"HIGH": 0xFFFF_FFFF_FFFF_FFFF}),
+    ],
+)
+def test_enum_accepts_base_type_limits(base, values):
+    assert dict(EnumType("limits", base, values).values) == values
+
+
+@pytest.mark.parametrize(
+    ("name", "base", "values", "message"),
+    [
+        ("mode", types.f32, {"IDLE": 0}, "f32 is not an integer"),
+        ("mode", types.bool8, {"IDLE": 0}, "bool8 is not an integer"),
+        ("mode", types.u8, {}, "has no values"),
+        ("mode", types.u8, {"RUN": 256}, "does not fit in u8"),
+        ("mode", types.u8, {"RUN": -1}, "does not fit in u8"),
+        ("mode", types.i8, {"RUN": 128}, "does not fit in i8"),
+        ("mode", types.u8, {"RUN": 1.0}, "is not an integer"),
+        ("mode", types.u8, {"RUN": True}, "is not an integer"),
+        ("my mode", types.u8, {"RUN": 1}, "not a valid C identifier"),
+        ("switch", types.u8, {"RUN": 1}, "not a valid C identifier"),
+        ("mode", types.u8, {"1RUN": 1}, "not a valid C identifier"),
+        ("mode", types.u8, {"default": 1}, "not a valid C identifier"),
+        ("mode", types.u8, {"RUN": 1, "GO": 1}, "RUN and GO have the same value 1"),
+        ("mode", types.u8, {"RUN": 1, "run": 2}, "RUN and run give the same C constant"),
+    ],
+)
+def test_enum_rejects_bad_definitions(name, base, values, message):
+    with pytest.raises(ValueError, match=message):
+        EnumType(name, base, values)
+
+
+def test_enum_is_immutable():
+    source = {"IDLE": 0}
+    mode = EnumType("mode", types.u8, source)
+    source["RUN"] = 1
+    assert dict(mode.values) == {"IDLE": 0}
+    with pytest.raises(TypeError):
+        mode.values["RUN"] = 1
