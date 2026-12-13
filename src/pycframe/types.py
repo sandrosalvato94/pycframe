@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum, auto
 from types import MappingProxyType
+from typing import Literal
 
 _C_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -137,6 +138,15 @@ class EnumType:
         return self.base.c_type
 
 
+def _check_array(element: object, length: object, what: str) -> None:
+    if not isinstance(element, (BaseType, EnumType)):
+        raise ValueError(f"array element must be a base type or an enum, not {element!r}")
+    if not isinstance(length, int) or isinstance(length, bool):
+        raise ValueError(f"array {what} {length!r} is not an integer")
+    if length < 1:
+        raise ValueError(f"array {what} must be at least 1, not {length}")
+
+
 @dataclass(frozen=True)
 class ArrayType:
     """A fixed number of elements of the same type, in one dimension."""
@@ -145,14 +155,41 @@ class ArrayType:
     length: int
 
     def __post_init__(self) -> None:
-        if not isinstance(self.element, (BaseType, EnumType)):
-            raise ValueError(f"array element must be a base type or an enum, not {self.element!r}")
-        if not isinstance(self.length, int) or isinstance(self.length, bool):
-            raise ValueError(f"array length {self.length!r} is not an integer")
-        if self.length < 1:
-            raise ValueError(f"array length must be at least 1, not {self.length}")
+        _check_array(self.element, self.length, "length")
 
     @property
     def size(self) -> int:
         """Bytes on the wire."""
         return self.element.size * self.length
+
+
+@dataclass(frozen=True)
+class VarArrayType:
+    """An array whose current length is held by another field of the message.
+
+    Only the valid elements are on the wire. The C struct reserves room for
+    ``max_length`` elements.
+    """
+
+    element: BaseType | EnumType
+    count: str  # name of the field that holds the length
+    max_length: int  # always in elements, whatever count_unit is
+    count_unit: Literal["elements", "bytes"] = "elements"
+
+    def __post_init__(self) -> None:
+        _check_array(self.element, self.max_length, "max_length")
+        _check_c_name(self.count, "array count field")
+        if self.count_unit not in ("elements", "bytes"):
+            raise ValueError(
+                f"array count_unit must be 'elements' or 'bytes', not {self.count_unit!r}"
+            )
+
+    @property
+    def min_size(self) -> int:
+        """Bytes on the wire when the array is empty."""
+        return 0
+
+    @property
+    def max_size(self) -> int:
+        """Bytes on the wire when the array is full."""
+        return self.element.size * self.max_length

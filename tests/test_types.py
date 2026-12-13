@@ -3,7 +3,7 @@ from dataclasses import FrozenInstanceError
 import pytest
 
 from pycframe import types
-from pycframe.types import ArrayType, EnumType, Kind
+from pycframe.types import ArrayType, EnumType, Kind, VarArrayType
 
 
 @pytest.mark.parametrize(
@@ -149,3 +149,36 @@ def test_array_rejects_bad_definitions(element, length, message):
 def test_array_is_immutable():
     with pytest.raises(FrozenInstanceError):
         ArrayType(types.u8, 4).length = 5
+
+
+@pytest.mark.parametrize("count_unit", ["elements", "bytes"])
+def test_var_array_size_does_not_depend_on_count_unit(count_unit):
+    samples = VarArrayType(types.i16, "n_samples", 32, count_unit)
+    assert samples.count == "n_samples"
+    assert samples.count_unit == count_unit
+    assert samples.min_size == 0
+    assert samples.max_size == 64
+
+
+def test_var_array_counts_elements_by_default():
+    assert VarArrayType(types.u8, "n", 4).count_unit == "elements"
+
+
+@pytest.mark.parametrize(
+    ("element", "count", "max_length", "count_unit", "message"),
+    [
+        (types.u8, "n", 0, "elements", "max_length must be at least 1"),
+        (types.u8, "n", 2.0, "elements", "is not an integer"),
+        (ArrayType(types.u8, 3), "n", 3, "elements", "must be a base type or an enum"),
+        (types.u8, "n samples", 3, "elements", "not a valid C identifier"),
+        (types.u8, "n", 3, "words", "must be 'elements' or 'bytes'"),
+    ],
+)
+def test_var_array_rejects_bad_definitions(element, count, max_length, count_unit, message):
+    with pytest.raises(ValueError, match=message):
+        VarArrayType(element, count, max_length, count_unit)
+
+
+def test_var_array_is_immutable():
+    with pytest.raises(FrozenInstanceError):
+        VarArrayType(types.u8, "n", 4).max_length = 5

@@ -23,6 +23,7 @@ Each entry states what was decided. Decisions still open are listed at the end.
 | D-012 | Base types of the internal model are named `u8`..`u64`, `i8`..`i64`, `f32`, `f64` and `bool8` (one byte on the wire). They are immutable and carry no endianness. | 2026-12-13 |
 | D-013 | An enum always declares its integer base type, which fixes its size on the wire. Values must fit the base type and be unique; names must be valid C identifiers and differ by more than case. | 2026-12-13 |
 | D-014 | Fixed-size arrays have one dimension and at least one element. Elements are base types or enums; structs will be allowed once they exist. | 2026-12-13 |
+| D-015 | Variable-length arrays follow the same element rules. Their length comes from another field, expressed **in elements (default) or in bytes**; the declared maximum is always in elements. Only valid elements are on the wire, while the C struct reserves room for the maximum. | 2026-12-13 |
 
 ```
 Python classes ─┐
@@ -117,4 +118,5 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 
 - Detailed design of the Python description classes.
 - How to test the generated C code (compiler, pack/unpack round trip).
+- Status code for a byte length that is not a multiple of the element size (D-015).
 - Line-ending policy (`.gitattributes`).
