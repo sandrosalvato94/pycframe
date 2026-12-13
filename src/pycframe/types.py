@@ -135,3 +135,24 @@ class EnumType:
     def c_type(self) -> str:
         """C type of the struct field."""
         return self.base.c_type
+
+
+@dataclass(frozen=True)
+class ArrayType:
+    """A fixed number of elements of the same type, in one dimension."""
+
+    element: BaseType | EnumType
+    length: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.element, (BaseType, EnumType)):
+            raise ValueError(f"array element must be a base type or an enum, not {self.element!r}")
+        if not isinstance(self.length, int) or isinstance(self.length, bool):
+            raise ValueError(f"array length {self.length!r} is not an integer")
+        if self.length < 1:
+            raise ValueError(f"array length must be at least 1, not {self.length}")
+
+    @property
+    def size(self) -> int:
+        """Bytes on the wire."""
+        return self.element.size * self.length

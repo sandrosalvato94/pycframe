@@ -22,6 +22,7 @@ Each entry states what was decided. Decisions still open are listed at the end.
 | D-011 | A **YAML** front-end is kept possible for the future. The C generator must not depend on the Python classes directly: front-ends fill a neutral internal model, and the C back-end reads only that model. | 2026-12-12 |
 | D-012 | Base types of the internal model are named `u8`..`u64`, `i8`..`i64`, `f32`, `f64` and `bool8` (one byte on the wire). They are immutable and carry no endianness. | 2026-12-13 |
 | D-013 | An enum always declares its integer base type, which fixes its size on the wire. Values must fit the base type and be unique; names must be valid C identifiers and differ by more than case. | 2026-12-13 |
+| D-014 | Fixed-size arrays have one dimension and at least one element. Elements are base types or enums; structs will be allowed once they exist. | 2026-12-13 |
 
 ```
 Python classes ─┐

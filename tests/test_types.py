@@ -3,7 +3,7 @@ from dataclasses import FrozenInstanceError
 import pytest
 
 from pycframe import types
-from pycframe.types import EnumType, Kind
+from pycframe.types import ArrayType, EnumType, Kind
 
 
 @pytest.mark.parametrize(
@@ -110,3 +110,42 @@ def test_enum_is_immutable():
     assert dict(mode.values) == {"IDLE": 0}
     with pytest.raises(TypeError):
         mode.values["RUN"] = 1
+
+
+@pytest.mark.parametrize(
+    ("element", "length", "size"),
+    [
+        (types.u8, 1, 1),
+        (types.u8, 16, 16),
+        (types.i16, 9, 18),
+        (types.f64, 3, 24),
+        (types.bool8, 4, 4),
+        (EnumType("mode", types.u16, {"IDLE": 0}), 5, 10),
+    ],
+)
+def test_array_size(element, length, size):
+    array = ArrayType(element, length)
+    assert array.element == element
+    assert array.length == length
+    assert array.size == size
+
+
+@pytest.mark.parametrize(
+    ("element", "length", "message"),
+    [
+        (types.u8, 0, "must be at least 1"),
+        (types.u8, -1, "must be at least 1"),
+        (types.u8, 2.0, "is not an integer"),
+        (types.u8, True, "is not an integer"),
+        (ArrayType(types.u8, 3), 3, "must be a base type or an enum"),
+        ("u8", 3, "must be a base type or an enum"),
+    ],
+)
+def test_array_rejects_bad_definitions(element, length, message):
+    with pytest.raises(ValueError, match=message):
+        ArrayType(element, length)
+
+
+def test_array_is_immutable():
+    with pytest.raises(FrozenInstanceError):
+        ArrayType(types.u8, 4).length = 5
