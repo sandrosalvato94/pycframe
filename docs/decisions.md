@@ -20,6 +20,7 @@ Each entry states what was decided. Decisions still open are listed at the end.
 |----|----------|------|
 | D-010 | Messages are described as **Python classes** (first front-end). The detailed class design is still open. | 2026-12-12 |
 | D-011 | A **YAML** front-end is kept possible for the future. The C generator must not depend on the Python classes directly: front-ends fill a neutral internal model, and the C back-end reads only that model. | 2026-12-12 |
+| D-012 | Base types of the internal model are named `u8`..`u64`, `i8`..`i64`, `f32`, `f64` and `bool8` (one byte on the wire). They are immutable and carry no endianness. | 2026-12-13 |
 
 ```
 Python classes ─┐
