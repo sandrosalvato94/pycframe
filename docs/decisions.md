@@ -24,6 +24,7 @@ Each entry states what was decided. Decisions still open are listed at the end.
 | D-013 | An enum always declares its integer base type, which fixes its size on the wire. Values must fit the base type and be unique; names must be valid C identifiers and differ by more than case. | 2026-12-13 |
 | D-014 | Fixed-size arrays have one dimension and at least one element. Elements are base types or enums; structs will be allowed once they exist. | 2026-12-13 |
 | D-015 | Variable-length arrays follow the same element rules. Their length comes from another field, expressed **in elements (default) or in bytes**; the declared maximum is always in elements. Only valid elements are on the wire, while the C struct reserves room for the maximum. | 2026-12-13 |
+| D-016 | A bitfield is a list of bit groups inside an unsigned base type (`u8`..`u64`), which they must fill exactly; unused bits are declared as reserved. The first group starts from bit 0 (`"lsb"`, default) or from the most significant bit (`"msb"`). Reserved bits are written as 0, or as a declared value, and ignored on unpack. | 2026-12-13 |
 
 ```
 Python classes ─┐
@@ -60,6 +61,7 @@ Deferred after v1:
 | D-036 | A separate, hand-written runtime `pcf_runtime.h` / `pcf_runtime.c` (status codes, CRC routines, endianness helpers), written once and shared by all protocols. It is not regenerated. | 2026-12-12 |
 | D-037 | Naming scheme (see below). | 2026-12-12 |
 | D-038 | Enum fields are stored in the C struct as the **fixed-width integer** of their base type (e.g. `uint8_t`), with one constant per value. No C `enum` is used for them, because its size depends on the compiler. | 2026-12-13 |
+| D-039 | Bit groups are stored in the C struct as **separate members**: `bool` for one bit, otherwise the smallest unsigned integer that fits. Pack and unpack use shifts and masks. C bitfields are not used, because their layout depends on the compiler. | 2026-12-13 |
 
 ### API shape (D-031)
 

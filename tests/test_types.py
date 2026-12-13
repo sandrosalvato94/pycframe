@@ -3,7 +3,7 @@ from dataclasses import FrozenInstanceError
 import pytest
 
 from pycframe import types
-from pycframe.types import ArrayType, EnumType, Kind, VarArrayType
+from pycframe.types import ArrayType, BitfieldType, Bits, EnumType, Kind, VarArrayType
 
 
 @pytest.mark.parametrize(
@@ -182,3 +182,92 @@ def test_var_array_rejects_bad_definitions(element, count, max_length, count_uni
 def test_var_array_is_immutable():
     with pytest.raises(FrozenInstanceError):
         VarArrayType(types.u8, "n", 4).max_length = 5
+
+
+@pytest.mark.parametrize(
+    ("width", "c_type"),
+    [
+        (1, "bool"),
+        (2, "uint8_t"),
+        (8, "uint8_t"),
+        (9, "uint16_t"),
+        (16, "uint16_t"),
+        (17, "uint32_t"),
+        (32, "uint32_t"),
+        (33, "uint64_t"),
+        (64, "uint64_t"),
+    ],
+)
+def test_bits_use_the_smallest_c_type(width, c_type):
+    assert Bits("group", width).c_type == c_type
+
+
+def test_reserved_bits():
+    assert Bits.reserved(4) == Bits(None, 4, 0)
+    assert Bits.reserved(4, 0xF).reserved_value == 0xF
+    assert Bits.reserved(4).c_type is None
+
+
+@pytest.mark.parametrize(
+    ("name", "width", "reserved_value", "message"),
+    [
+        ("my mode", 3, 0, "not a valid C identifier"),
+        ("mode", 0, 0, "between 1 and 64"),
+        ("mode", 65, 0, "between 1 and 64"),
+        ("mode", 3.0, 0, "width 3.0 is not an integer"),
+        ("mode", 3, 1, "only reserved bits"),
+        (None, 4, 16, "does not fit in 4 bits"),
+        (None, 4, -1, "does not fit in 4 bits"),
+    ],
+)
+def test_bits_reject_bad_definitions(name, width, reserved_value, message):
+    with pytest.raises(ValueError, match=message):
+        Bits(name, width, reserved_value)
+
+
+STATUS_BITS = [Bits("power_ok", 1), Bits("mode", 3), Bits.reserved(4)]
+
+
+def test_bitfield_starts_from_bit_0_by_default():
+    status = BitfieldType(types.u8, STATUS_BITS)
+    assert status.bit_order == "lsb"
+    assert status.size == 1
+    assert status.shifts == (0, 1, 4)
+
+
+def test_bitfield_can_start_from_the_most_significant_bit():
+    assert BitfieldType(types.u8, STATUS_BITS, "msb").shifts == (7, 4, 0)
+
+
+@pytest.mark.parametrize(("bit_order", "shifts"), [("lsb", (0, 5, 11)), ("msb", (11, 5, 0))])
+def test_bitfield_group_can_cross_a_byte(bit_order, shifts):
+    color = BitfieldType(types.u16, [Bits("r", 5), Bits("g", 6), Bits("b", 5)], bit_order)
+    assert color.size == 2
+    assert color.shifts == shifts
+
+
+@pytest.mark.parametrize(
+    ("base", "bits", "bit_order", "message"),
+    [
+        (types.i8, [Bits("a", 8)], "lsb", "must be an unsigned integer"),
+        (types.bool8, [Bits("a", 8)], "lsb", "must be an unsigned integer"),
+        (types.u8, [], "lsb", "declares 0 bits, but u8 has 8"),
+        (types.u8, [Bits("a", 7)], "lsb", "declares 7 bits, but u8 has 8"),
+        (types.u8, [Bits("a", 9)], "lsb", "declares 9 bits, but u8 has 8"),
+        (types.u8, [Bits("a", 4), Bits("a", 4)], "lsb", "more than one group named 'a'"),
+        (types.u8, ["a"], "lsb", "elements must be Bits"),
+        (types.u8, [Bits("a", 8)], "big", "must be 'lsb' or 'msb'"),
+    ],
+)
+def test_bitfield_rejects_bad_definitions(base, bits, bit_order, message):
+    with pytest.raises(ValueError, match=message):
+        BitfieldType(base, bits, bit_order)
+
+
+def test_bitfield_is_immutable():
+    source = list(STATUS_BITS)
+    status = BitfieldType(types.u8, source)
+    source.clear()
+    assert status.bits == tuple(STATUS_BITS)
+    with pytest.raises(FrozenInstanceError):
+        status.bit_order = "msb"

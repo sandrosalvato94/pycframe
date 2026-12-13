@@ -6,7 +6,7 @@ field.
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 from types import MappingProxyType
@@ -193,3 +193,103 @@ class VarArrayType:
     def max_size(self) -> int:
         """Bytes on the wire when the array is full."""
         return self.element.size * self.max_length
+
+
+@dataclass(frozen=True)
+class Bits:
+    """A group of adjacent bits inside a bitfield.
+
+    A group without a name is reserved: ``reserved_value`` is written on pack
+    and the bits are ignored on unpack.
+    """
+
+    name: str | None
+    width: int
+    reserved_value: int = 0
+
+    def __post_init__(self) -> None:
+        if self.name is not None:
+            _check_c_name(self.name, "bit group name")
+        label = "reserved bits" if self.name is None else f"bit group {self.name!r}"
+        for what, number in (("width", self.width), ("reserved value", self.reserved_value)):
+            if not isinstance(number, int) or isinstance(number, bool):
+                raise ValueError(f"{label}: {what} {number!r} is not an integer")
+        if not 1 <= self.width <= 64:
+            raise ValueError(f"{label}: width must be between 1 and 64, not {self.width}")
+        if self.name is not None and self.reserved_value != 0:
+            raise ValueError(f"{label}: only reserved bits can have a reserved value")
+        if not 0 <= self.reserved_value < (1 << self.width):
+            raise ValueError(
+                f"{label}: value {self.reserved_value} does not fit in {self.width} bits"
+            )
+
+    @classmethod
+    def reserved(cls, width: int, value: int = 0) -> "Bits":
+        """Bits with no meaning, always written as ``value``."""
+        return cls(None, width, value)
+
+    @property
+    def c_type(self) -> str | None:
+        """C type of the struct member, None for reserved bits."""
+        if self.name is None:
+            return None
+        if self.width == 1:
+            return bool8.c_type
+        return next(t.c_type for t in (u8, u16, u32, u64) if self.width <= t.size * 8)
+
+
+@dataclass(frozen=True)
+class BitfieldType:
+    """Groups of bits packed into an unsigned integer.
+
+    ``bit_order`` tells where the first group goes: "lsb" starts from bit 0,
+    "msb" from the most significant bit of the base type.
+    """
+
+    base: BaseType
+    bits: Sequence[Bits]
+    bit_order: Literal["lsb", "msb"] = "lsb"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.base, BaseType) or self.base.kind is not Kind.UNSIGNED:
+            raise ValueError(f"bitfield base must be an unsigned integer, not {self.base!r}")
+        if self.bit_order not in ("lsb", "msb"):
+            raise ValueError(f"bit_order must be 'lsb' or 'msb', not {self.bit_order!r}")
+
+        # Read-only copy: later changes to the caller's list have no effect.
+        object.__setattr__(self, "bits", tuple(self.bits))
+
+        names: set[str] = set()
+        for group in self.bits:
+            if not isinstance(group, Bits):
+                raise ValueError(f"bitfield elements must be Bits, not {group!r}")
+            if group.name is None:
+                continue
+            if group.name in names:
+                raise ValueError(f"bitfield has more than one group named {group.name!r}")
+            names.add(group.name)
+
+        declared = sum(group.width for group in self.bits)
+        available = self.base.size * 8
+        if declared != available:
+            raise ValueError(
+                f"bitfield declares {declared} bits, but {self.base.name} has {available}"
+            )
+
+    @property
+    def size(self) -> int:
+        """Bytes on the wire."""
+        return self.base.size
+
+    @property
+    def shifts(self) -> tuple[int, ...]:
+        """Position of the lowest bit of each group, in the order of ``bits``."""
+        shifts = []
+        used = 0
+        for group in self.bits:
+            if self.bit_order == "lsb":
+                shifts.append(used)
+            else:
+                shifts.append(self.base.size * 8 - used - group.width)
+            used += group.width
+        return tuple(shifts)
