@@ -99,7 +99,18 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 | Dispatch | `telemetry_dispatch()` |
 | Runtime | `pcf_status_t`, `PCF_OK`, `pcf_crc16_ccitt()` |
 
-## 5. Open decisions
+## 5. Python project
+
+| ID | Decision | Date |
+|----|----------|------|
+| D-040 | Development on **Python 3.13**; minimum supported version **3.11**. | 2026-12-12 |
+| D-041 | Environment and dependencies: **venv + pip**, configured in `pyproject.toml`. | 2026-12-12 |
+| D-042 | **`src/` layout**: package in `src/pycframe/`, tests in `tests/`, so tests run against the installed package. | 2026-12-12 |
+| D-043 | Build backend: **setuptools**. | 2026-12-12 |
+| D-044 | Test framework: **pytest** (development dependency only). | 2026-12-13 |
+
+## 6. Open decisions
 
 - Detailed design of the Python description classes.
-- Structure of the Python project (layout, tooling, supported Python versions).
+- How to test the generated C code (compiler, pack/unpack round trip).
+- Line-ending policy (`.gitattributes`).
