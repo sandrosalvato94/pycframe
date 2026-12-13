@@ -53,7 +53,7 @@ Deferred after v1:
 |----|----------|------|
 | D-030 | Language standard: **C99** (`stdint.h`, `stdbool.h`). | 2026-12-12 |
 | D-031 | API: functions return a `pcf_status_t`; lengths are returned through an output parameter. Each message also gets `*_MIN_SIZE` and `*_MAX_SIZE` constants for static buffer sizing. | 2026-12-12 |
-| D-032 | Status codes (see below). | 2026-12-12 |
+| D-032 | Status codes (see below). `PCF_ERR_BAD_LEN` added on 2026-12-13. | 2026-12-12 |
 | D-033 | Embedded constraints: no dynamic allocation (`malloc` / `free`); no `memcpy` of structs onto the buffer (every field is serialized byte by byte, independent of CPU padding and endianness); no recursion; no mutable global state (reentrant code). | 2026-12-12 |
 | D-034 | Coding rules: **inspired by MISRA C:2012**. The main rules are followed; compliance is not guaranteed and not checked automatically. | 2026-12-12 |
 | D-035 | File layout: one `.h` / `.c` pair **per protocol**, holding all its messages (e.g. `telemetry_proto.h` / `telemetry_proto.c`). | 2026-12-12 |
@@ -83,6 +83,7 @@ typedef enum {
     PCF_ERR_BAD_CONST,       /* sync / magic / ID mismatch */
     PCF_ERR_BAD_CRC,         /* wrong CRC / checksum */
     PCF_ERR_LEN_OVERFLOW,    /* variable-length array above its maximum */
+    PCF_ERR_BAD_LEN,         /* byte length not a multiple of the element size */
     PCF_ERR_BAD_ENUM,        /* value not allowed for an enum */
     PCF_ERR_UNKNOWN_ID,      /* dispatch: unknown message ID */
     PCF_ERR_GENERIC          /* unclassified error */
@@ -118,5 +119,4 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 
 - Detailed design of the Python description classes.
 - How to test the generated C code (compiler, pack/unpack round trip).
-- Status code for a byte length that is not a multiple of the element size (D-015).
 - Line-ending policy (`.gitattributes`).
