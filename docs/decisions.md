@@ -20,6 +20,11 @@ Each entry states what was decided. Decisions still open are listed at the end.
 |----|----------|------|
 | D-010 | Messages are described as **Python classes** (first front-end). The detailed class design is still open. | 2026-12-12 |
 | D-011 | A **YAML** front-end is kept possible for the future. The C generator must not depend on the Python classes directly: front-ends fill a neutral internal model, and the C back-end reads only that model. | 2026-12-12 |
+| D-012 | Base types of the internal model are named `u8`..`u64`, `i8`..`i64`, `f32`, `f64` and `bool8` (one byte on the wire). They are immutable and carry no endianness. | 2026-12-13 |
+| D-013 | An enum always declares its integer base type, which fixes its size on the wire. Values must fit the base type and be unique; names must be valid C identifiers and differ by more than case. | 2026-12-13 |
+| D-014 | Fixed-size arrays have one dimension and at least one element. Elements are base types or enums; structs will be allowed once they exist. | 2026-12-13 |
+| D-015 | Variable-length arrays follow the same element rules. Their length comes from another field, expressed **in elements (default) or in bytes**; the declared maximum is always in elements. Only valid elements are on the wire, while the C struct reserves room for the maximum. | 2026-12-13 |
+| D-016 | A bitfield is a list of bit groups inside an unsigned base type (`u8`..`u64`), which they must fill exactly; unused bits are declared as reserved. The first group starts from bit 0 (`"lsb"`, default) or from the most significant bit (`"msb"`). Reserved bits are written as 0, or as a declared value, and ignored on unpack. | 2026-12-13 |
 
 ```
 Python classes ─┐
@@ -49,12 +54,14 @@ Deferred after v1:
 |----|----------|------|
 | D-030 | Language standard: **C99** (`stdint.h`, `stdbool.h`). | 2026-12-12 |
 | D-031 | API: functions return a `pcf_status_t`; lengths are returned through an output parameter. Each message also gets `*_MIN_SIZE` and `*_MAX_SIZE` constants for static buffer sizing. | 2026-12-12 |
-| D-032 | Status codes (see below). | 2026-12-12 |
+| D-032 | Status codes (see below). `PCF_ERR_BAD_LEN` added on 2026-12-13. | 2026-12-12 |
 | D-033 | Embedded constraints: no dynamic allocation (`malloc` / `free`); no `memcpy` of structs onto the buffer (every field is serialized byte by byte, independent of CPU padding and endianness); no recursion; no mutable global state (reentrant code). | 2026-12-12 |
 | D-034 | Coding rules: **inspired by MISRA C:2012**. The main rules are followed; compliance is not guaranteed and not checked automatically. | 2026-12-12 |
 | D-035 | File layout: one `.h` / `.c` pair **per protocol**, holding all its messages (e.g. `telemetry_proto.h` / `telemetry_proto.c`). | 2026-12-12 |
 | D-036 | A separate, hand-written runtime `pcf_runtime.h` / `pcf_runtime.c` (status codes, CRC routines, endianness helpers), written once and shared by all protocols. It is not regenerated. | 2026-12-12 |
 | D-037 | Naming scheme (see below). | 2026-12-12 |
+| D-038 | Enum fields are stored in the C struct as the **fixed-width integer** of their base type (e.g. `uint8_t`), with one constant per value. No C `enum` is used for them, because its size depends on the compiler. | 2026-12-13 |
+| D-039 | Bit groups are stored in the C struct as **separate members**: `bool` for one bit, otherwise the smallest unsigned integer that fits. Pack and unpack use shifts and masks. C bitfields are not used, because their layout depends on the compiler. | 2026-12-13 |
 
 ### API shape (D-031)
 
@@ -78,6 +85,7 @@ typedef enum {
     PCF_ERR_BAD_CONST,       /* sync / magic / ID mismatch */
     PCF_ERR_BAD_CRC,         /* wrong CRC / checksum */
     PCF_ERR_LEN_OVERFLOW,    /* variable-length array above its maximum */
+    PCF_ERR_BAD_LEN,         /* byte length not a multiple of the element size */
     PCF_ERR_BAD_ENUM,        /* value not allowed for an enum */
     PCF_ERR_UNKNOWN_ID,      /* dispatch: unknown message ID */
     PCF_ERR_GENERIC          /* unclassified error */
