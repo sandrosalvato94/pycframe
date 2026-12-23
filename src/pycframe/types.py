@@ -38,8 +38,22 @@ class Kind(Enum):
     BOOL = auto()
 
 
+class _FixedSize:
+    """Size limits of the types that always take ``size`` bytes."""
+
+    @property
+    def min_size(self) -> int:
+        """Smallest number of bytes on the wire."""
+        return self.size
+
+    @property
+    def max_size(self) -> int:
+        """Largest number of bytes on the wire."""
+        return self.size
+
+
 @dataclass(frozen=True)
-class BaseType:
+class BaseType(_FixedSize):
     """A scalar type with a fixed size on the wire."""
 
     name: str
@@ -83,7 +97,7 @@ bool8 = BaseType("bool8", Kind.BOOL, 1, "bool")
 
 
 @dataclass(frozen=True)
-class EnumType:
+class EnumType(_FixedSize):
     """An integer restricted to a set of named values.
 
     The base type is always explicit because the protocol fixes the size on the
@@ -138,9 +152,15 @@ class EnumType:
         return self.base.c_type
 
 
+def _has_fixed_size(type_: "BaseType | EnumType | StructType") -> bool:
+    return type_.min_size == type_.max_size
+
+
 def _check_array(element: object, length: object, what: str) -> None:
-    if not isinstance(element, (BaseType, EnumType)):
-        raise ValueError(f"array element must be a base type or an enum, not {element!r}")
+    if not isinstance(element, (BaseType, EnumType, StructType)):
+        raise ValueError(
+            f"array element must be a base type, an enum or a struct, not {element!r}"
+        )
     if not isinstance(length, int) or isinstance(length, bool):
         raise ValueError(f"array {what} {length!r} is not an integer")
     if length < 1:
@@ -151,16 +171,26 @@ def _check_array(element: object, length: object, what: str) -> None:
 class ArrayType:
     """A fixed number of elements of the same type, in one dimension."""
 
-    element: BaseType | EnumType
+    element: "BaseType | EnumType | StructType"
     length: int
 
     def __post_init__(self) -> None:
         _check_array(self.element, self.length, "length")
 
     @property
-    def size(self) -> int:
-        """Bytes on the wire."""
-        return self.element.size * self.length
+    def min_size(self) -> int:
+        """Smallest number of bytes on the wire."""
+        return self.element.min_size * self.length
+
+    @property
+    def max_size(self) -> int:
+        """Largest number of bytes on the wire."""
+        return self.element.max_size * self.length
+
+    @property
+    def size(self) -> int | None:
+        """Bytes on the wire, None if the elements have a variable size."""
+        return self.max_size if _has_fixed_size(self.element) else None
 
 
 @dataclass(frozen=True)
@@ -171,8 +201,8 @@ class VarArrayType:
     ``max_length`` elements.
     """
 
-    element: BaseType | EnumType
-    count: str  # name of the field that holds the length
+    element: "BaseType | EnumType | StructType"
+    count: str  # earlier field of the same struct that holds the length
     max_length: int  # always in elements, whatever count_unit is
     count_unit: Literal["elements", "bytes"] = "elements"
 
@@ -183,6 +213,8 @@ class VarArrayType:
             raise ValueError(
                 f"array count_unit must be 'elements' or 'bytes', not {self.count_unit!r}"
             )
+        if self.count_unit == "bytes" and not _has_fixed_size(self.element):
+            raise ValueError("array count_unit 'bytes' needs elements with a fixed size")
 
     @property
     def min_size(self) -> int:
@@ -192,7 +224,7 @@ class VarArrayType:
     @property
     def max_size(self) -> int:
         """Bytes on the wire when the array is full."""
-        return self.element.size * self.max_length
+        return self.element.max_size * self.max_length
 
 
 @dataclass(frozen=True)
@@ -239,7 +271,7 @@ class Bits:
 
 
 @dataclass(frozen=True)
-class BitfieldType:
+class BitfieldType(_FixedSize):
     """Groups of bits packed into an unsigned integer.
 
     ``bit_order`` tells where the first group goes: "lsb" starts from bit 0,
@@ -293,3 +325,98 @@ class BitfieldType:
                 shifts.append(self.base.size * 8 - used - group.width)
             used += group.width
         return tuple(shifts)
+
+
+@dataclass(frozen=True)
+class Field:
+    """A named value inside a struct.
+
+    ``endian`` overrides the default of the protocol; None keeps it. In an
+    array it applies to each element.
+    """
+
+    name: str
+    type: "BaseType | EnumType | ArrayType | VarArrayType | BitfieldType | StructType"
+    endian: Literal["little", "big"] | None = None
+
+    def __post_init__(self) -> None:
+        _check_c_name(self.name, "field name")
+        if not isinstance(
+            self.type, (BaseType, EnumType, ArrayType, VarArrayType, BitfieldType, StructType)
+        ):
+            raise ValueError(f"field {self.name!r}: {self.type!r} is not a type")
+        if self.endian is None:
+            return
+        if self.endian not in ("little", "big"):
+            raise ValueError(
+                f"field {self.name!r}: endian must be 'little' or 'big', not {self.endian!r}"
+            )
+        is_array = isinstance(self.type, (ArrayType, VarArrayType))
+        scalar = self.type.element if is_array else self.type
+        if isinstance(scalar, StructType):
+            raise ValueError(
+                f"field {self.name!r}: endian cannot be set on a struct, set it on its fields"
+            )
+        if scalar.size == 1:
+            raise ValueError(f"field {self.name!r}: endian has no effect on one-byte values")
+
+
+@dataclass(frozen=True)
+class StructType:
+    """An ordered list of fields.
+
+    The same struct can be a message, a field of another struct or an array
+    element: being a message is a role given by the protocol.
+    """
+
+    name: str
+    fields: Sequence[Field]
+
+    def __post_init__(self) -> None:
+        _check_c_name(self.name, "struct name")
+
+        # Read-only copy: later changes to the caller's list have no effect.
+        object.__setattr__(self, "fields", tuple(self.fields))
+        if not self.fields:
+            raise ValueError(f"struct {self.name!r} has no fields")
+
+        previous: dict[str, Field] = {}
+        for field in self.fields:
+            if not isinstance(field, Field):
+                raise ValueError(f"struct {self.name!r}: {field!r} is not a Field")
+            if field.name in previous:
+                raise ValueError(
+                    f"struct {self.name!r} has more than one field named {field.name!r}"
+                )
+            if isinstance(field.type, VarArrayType):
+                self._check_count(field, previous)
+            previous[field.name] = field
+
+    def _check_count(self, field: Field, previous: Mapping[str, Field]) -> None:
+        array = field.type
+        label = f"struct {self.name!r}: count field {array.count!r} of array {field.name!r}"
+        count = previous.get(array.count)
+        if count is None:
+            raise ValueError(f"{label} must be an earlier field of the same struct")
+        if not isinstance(count.type, BaseType) or count.type.kind is not Kind.UNSIGNED:
+            raise ValueError(f"{label} must be an unsigned integer")
+        largest = array.max_size if array.count_unit == "bytes" else array.max_length
+        if largest > count.type.max_value:
+            raise ValueError(
+                f"{label} is {count.type.name}, which cannot hold {largest} {array.count_unit}"
+            )
+
+    @property
+    def min_size(self) -> int:
+        """Smallest number of bytes on the wire."""
+        return sum(field.type.min_size for field in self.fields)
+
+    @property
+    def max_size(self) -> int:
+        """Largest number of bytes on the wire."""
+        return sum(field.type.max_size for field in self.fields)
+
+    @property
+    def size(self) -> int | None:
+        """Bytes on the wire, None if the struct has a variable size."""
+        return self.max_size if _has_fixed_size(self) else None

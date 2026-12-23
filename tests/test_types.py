@@ -3,7 +3,16 @@ from dataclasses import FrozenInstanceError
 import pytest
 
 from pycframe import types
-from pycframe.types import ArrayType, BitfieldType, Bits, EnumType, Kind, VarArrayType
+from pycframe.types import (
+    ArrayType,
+    BitfieldType,
+    Bits,
+    EnumType,
+    Field,
+    Kind,
+    StructType,
+    VarArrayType,
+)
 
 
 @pytest.mark.parametrize(
@@ -137,8 +146,8 @@ def test_array_size(element, length, size):
         (types.u8, -1, "must be at least 1"),
         (types.u8, 2.0, "is not an integer"),
         (types.u8, True, "is not an integer"),
-        (ArrayType(types.u8, 3), 3, "must be a base type or an enum"),
-        ("u8", 3, "must be a base type or an enum"),
+        (ArrayType(types.u8, 3), 3, "must be a base type, an enum or a struct"),
+        ("u8", 3, "must be a base type, an enum or a struct"),
     ],
 )
 def test_array_rejects_bad_definitions(element, length, message):
@@ -169,7 +178,7 @@ def test_var_array_counts_elements_by_default():
     [
         (types.u8, "n", 0, "elements", "max_length must be at least 1"),
         (types.u8, "n", 2.0, "elements", "is not an integer"),
-        (ArrayType(types.u8, 3), "n", 3, "elements", "must be a base type or an enum"),
+        (ArrayType(types.u8, 3), "n", 3, "elements", "must be a base type, an enum or a struct"),
         (types.u8, "n samples", 3, "elements", "not a valid C identifier"),
         (types.u8, "n", 3, "words", "must be 'elements' or 'bytes'"),
     ],
@@ -271,3 +280,149 @@ def test_bitfield_is_immutable():
     assert status.bits == tuple(STATUS_BITS)
     with pytest.raises(FrozenInstanceError):
         status.bit_order = "msb"
+
+
+MODE = EnumType("mode", types.u8, {"IDLE": 0})
+MODE16 = EnumType("mode16", types.u16, {"IDLE": 0})
+READING = StructType("reading", [Field("channel", types.u8), Field("value", types.i16)])
+LOG = StructType("log", [Field("n", types.u8), Field("data", VarArrayType(types.u16, "n", 4))])
+
+
+def test_field_keeps_the_default_endianness():
+    assert Field("speed", types.u16).endian is None
+
+
+@pytest.mark.parametrize("endian", ["little", "big"])
+@pytest.mark.parametrize(
+    "type_",
+    [
+        types.u16,
+        types.f32,
+        MODE16,
+        BitfieldType(types.u16, [Bits("a", 16)]),
+        ArrayType(types.i32, 2),
+        VarArrayType(types.u16, "n", 2),
+    ],
+)
+def test_field_can_override_the_endianness(type_, endian):
+    assert Field("value", type_, endian).endian == endian
+
+
+@pytest.mark.parametrize(
+    ("name", "type_", "endian", "message"),
+    [
+        ("my field", types.u8, None, "not a valid C identifier"),
+        ("value", "u8", None, "is not a type"),
+        ("value", types.u16, "middle", "must be 'little' or 'big'"),
+        ("value", types.u8, "big", "no effect on one-byte values"),
+        ("value", types.bool8, "big", "no effect on one-byte values"),
+        ("value", MODE, "big", "no effect on one-byte values"),
+        ("value", BitfieldType(types.u8, STATUS_BITS), "big", "no effect on one-byte values"),
+        ("value", ArrayType(types.u8, 4), "big", "no effect on one-byte values"),
+        ("value", READING, "big", "cannot be set on a struct"),
+        ("value", ArrayType(READING, 2), "big", "cannot be set on a struct"),
+        ("value", VarArrayType(READING, "n", 2), "big", "cannot be set on a struct"),
+    ],
+)
+def test_field_rejects_bad_definitions(name, type_, endian, message):
+    with pytest.raises(ValueError, match=message):
+        Field(name, type_, endian)
+
+
+@pytest.mark.parametrize(
+    ("struct", "min_size", "max_size", "size"),
+    [
+        (READING, 3, 3, 3),
+        (LOG, 1, 9, None),
+        (StructType("outer", [Field("head", READING), Field("log", LOG)]), 4, 12, None),
+        (StructType("flags", [Field("bits", BitfieldType(types.u8, STATUS_BITS))]), 1, 1, 1),
+    ],
+    ids=lambda value: getattr(value, "name", None),
+)
+def test_struct_size(struct, min_size, max_size, size):
+    assert (struct.min_size, struct.max_size, struct.size) == (min_size, max_size, size)
+
+
+@pytest.mark.parametrize(
+    ("element", "min_size", "max_size", "size"),
+    [(READING, 9, 9, 9), (LOG, 3, 27, None)],
+    ids=["fixed", "variable"],
+)
+def test_array_of_structs(element, min_size, max_size, size):
+    array = ArrayType(element, 3)
+    assert (array.min_size, array.max_size, array.size) == (min_size, max_size, size)
+
+
+@pytest.mark.parametrize(("element", "max_size"), [(READING, 24), (LOG, 72)])
+def test_var_array_of_structs(element, max_size):
+    array = VarArrayType(element, "n", 8)
+    assert (array.min_size, array.max_size) == (0, max_size)
+
+
+def test_var_array_in_bytes_needs_fixed_size_elements():
+    assert VarArrayType(READING, "n", 8, "bytes").max_size == 24
+    with pytest.raises(ValueError, match="needs elements with a fixed size"):
+        VarArrayType(LOG, "n", 8, "bytes")
+
+
+@pytest.mark.parametrize(
+    ("max_length", "count_unit"),
+    [(255, "elements"), (127, "bytes")],
+)
+def test_count_field_can_hold_exactly_the_maximum(max_length, count_unit):
+    data = VarArrayType(types.u16, "n", max_length, count_unit)
+    StructType("log", [Field("n", types.u8), Field("data", data)])
+
+
+@pytest.mark.parametrize(
+    ("name", "fields", "message"),
+    [
+        ("my struct", [Field("a", types.u8)], "not a valid C identifier"),
+        ("log", [], "has no fields"),
+        ("log", [types.u8], "is not a Field"),
+        ("log", [Field("a", types.u8), Field("a", types.u16)], "more than one field named 'a'"),
+    ],
+)
+def test_struct_rejects_bad_definitions(name, fields, message):
+    with pytest.raises(ValueError, match=message):
+        StructType(name, fields)
+
+
+DATA = Field("data", VarArrayType(types.u16, "n", 4))
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ([DATA], "must be an earlier field of the same struct"),
+        ([DATA, Field("n", types.u8)], "must be an earlier field of the same struct"),
+        (
+            [Field("head", StructType("head", [Field("n", types.u8)])), DATA],
+            "must be an earlier field of the same struct",
+        ),
+        ([Field("n", types.i8), DATA], "must be an unsigned integer"),
+        ([Field("n", types.f32), DATA], "must be an unsigned integer"),
+        ([Field("n", MODE), DATA], "must be an unsigned integer"),
+        ([Field("n", ArrayType(types.u8, 2)), DATA], "must be an unsigned integer"),
+        (
+            [Field("n", types.u8), Field("data", VarArrayType(types.u16, "n", 256))],
+            "is u8, which cannot hold 256 elements",
+        ),
+        (
+            [Field("n", types.u8), Field("data", VarArrayType(types.u16, "n", 128, "bytes"))],
+            "is u8, which cannot hold 256 bytes",
+        ),
+    ],
+)
+def test_struct_rejects_bad_count_fields(fields, message):
+    with pytest.raises(ValueError, match=message):
+        StructType("log", fields)
+
+
+def test_struct_is_immutable():
+    source = [Field("a", types.u8)]
+    struct = StructType("log", source)
+    source.clear()
+    assert struct.fields == (Field("a", types.u8),)
+    with pytest.raises(FrozenInstanceError):
+        struct.name = "other"
