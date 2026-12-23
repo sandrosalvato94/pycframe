@@ -22,9 +22,13 @@ Each entry states what was decided. Decisions still open are listed at the end.
 | D-011 | A **YAML** front-end is kept possible for the future. The C generator must not depend on the Python classes directly: front-ends fill a neutral internal model, and the C back-end reads only that model. | 2026-12-12 |
 | D-012 | Base types of the internal model are named `u8`..`u64`, `i8`..`i64`, `f32`, `f64` and `bool8` (one byte on the wire). They are immutable and carry no endianness. | 2026-12-13 |
 | D-013 | An enum always declares its integer base type, which fixes its size on the wire. Values must fit the base type and be unique; names must be valid C identifiers and differ by more than case. | 2026-12-13 |
-| D-014 | Fixed-size arrays have one dimension and at least one element. Elements are base types or enums; structs will be allowed once they exist. | 2026-12-13 |
+| D-014 | Fixed-size arrays have one dimension and at least one element. Elements are base types, enums or structs (see D-025). | 2026-12-13 |
 | D-015 | Variable-length arrays follow the same element rules. Their length comes from another field, expressed **in elements (default) or in bytes**; the declared maximum is always in elements. Only valid elements are on the wire, while the C struct reserves room for the maximum. | 2026-12-13 |
 | D-016 | A bitfield is a list of bit groups inside an unsigned base type (`u8`..`u64`), which they must fill exactly; unused bits are declared as reserved. The first group starts from bit 0 (`"lsb"`, default) or from the most significant bit (`"msb"`). Reserved bits are written as 0, or as a declared value, and ignored on unpack. | 2026-12-13 |
+| D-017 | One struct type covers messages, nested structs and shared headers. **Being a message is a role given by the protocol**, which lists its messages. IDs and CRCs will be fields, not attributes of the struct. | 2026-12-23 |
+| D-018 | Endianness has two levels: an explicit default on the **protocol** and an optional override on the **field**. In an array the override applies to each element. It is an error on structs, arrays of structs and one-byte values. | 2026-12-23 |
+| D-019 | The length of a variable-length array comes from an **earlier field of the same struct**. That field is a plain unsigned integer able to hold the declared maximum; bit groups cannot be used in v1. | 2026-12-23 |
+| D-025 | Array elements can be **any struct**, including structs with a variable size. In that case the length must be in elements, not in bytes. | 2026-12-23 |
 
 ```
 Python classes ─┐
