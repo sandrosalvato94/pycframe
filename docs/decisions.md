@@ -116,6 +116,7 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 | D-042 | **`src/` layout**: package in `src/pycframe/`, tests in `tests/`, so tests run against the installed package. | 2026-12-12 |
 | D-043 | Build backend: **setuptools**. | 2026-12-12 |
 | D-044 | Test framework: **pytest** (development dependency only). | 2026-12-13 |
+| D-045 | The version number is written by hand **only in `pyproject.toml`**. `pycframe.__version__` reads it at runtime with `importlib.metadata`, so the package must be reinstalled after a version change. | 2026-12-23 |
 
 ## 6. Open decisions
 
