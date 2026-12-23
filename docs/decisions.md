@@ -66,6 +66,9 @@ Deferred after v1:
 | D-037 | Naming scheme (see below). | 2026-12-12 |
 | D-038 | Enum fields are stored in the C struct as the **fixed-width integer** of their base type (e.g. `uint8_t`), with one constant per value. No C `enum` is used for them, because its size depends on the compiler. | 2026-12-13 |
 | D-039 | Bit groups are stored in the C struct as **separate members**: `bool` for one bit, otherwise the smallest unsigned integer that fits. Pack and unpack use shifts and masks. C bitfields are not used, because their layout depends on the compiler. | 2026-12-13 |
+| D-046 | The bit groups of a bitfield field are members of a **sub-struct named after the field** (`msg.flags.ready`), so different fields can use the same group names. A field with only reserved bits has no member. | 2026-12-23 |
+| D-047 | `generate_header(protocol, structs)` returns the text of `<protocol>_proto.h`: enum constants and one typedef for each struct, nested structs included. **It can be used without pack/unpack** and does not need the runtime. | 2026-12-23 |
+| D-048 | The generated C is tested in two ways: the text of a complete example is compared with an expected file, and headers are **checked by GCC or Clang at compile time** (`-std=c99 -Wall -Wextra -Wpedantic -Werror -fsyntax-only`). No executable is created, because antivirus programs often stop new unsigned ones. Without a compiler these tests are skipped. The total size of a struct is not checked, because padding depends on the target. | 2026-12-23 |
 
 ### API shape (D-031)
 
@@ -124,5 +127,5 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 ## 6. Open decisions
 
 - Detailed design of the Python description classes.
-- How to test the generated C code (compiler, pack/unpack round trip).
+- How to test the generated pack/unpack functions (round trip).
 - Line-ending policy (`.gitattributes`).
