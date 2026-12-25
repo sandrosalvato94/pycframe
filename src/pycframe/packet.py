@@ -1,12 +1,15 @@
 """Python front-end: describes packets step by step and fills the internal model."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import Literal
 
 from pycframe import cgen, types
 from pycframe.types import (
     ArrayType,
     BaseType,
+    BitfieldType,
+    Bits,
     EnumType,
     Field,
     StructType,
@@ -78,11 +81,80 @@ def _enum_array(
     return _array(name, _enum_type(enum, base), length, var_length)
 
 
+def _named_bits(name: str, width: int) -> Bits:
+    _check_name(name, "bit group name")
+    return Bits(name, width)
+
+
+class Bitfield:
+    """The groups of bits of a field, added one at a time.
+
+    It is created by the ``bitfield_`` methods of a packet. The groups must fill
+    the integer exactly: unused bits are declared with ``reserved()``.
+    """
+
+    def __init__(
+        self, packet: "Packet", name: str, base: BaseType, bit_order: Literal["lsb", "msb"]
+    ) -> None:
+        self.name = name
+        self._packet = packet
+        self._base = base
+        self._bit_order = bit_order
+        self._groups: list[Bits] = []
+
+    def bit(self, name: str) -> None:
+        """Add a single bit."""
+        self._add(_named_bits, name, 1)
+
+    def bits(self, name: str, width: int) -> None:
+        """Add a group of ``width`` bits, holding an unsigned value."""
+        self._add(_named_bits, name, width)
+
+    def reserved(self, width: int, value: int = 0) -> None:
+        """Add bits with no meaning, always written as ``value``."""
+        self._add(Bits.reserved, width, value)
+
+    @property
+    def _label(self) -> str:
+        return f"packet {self._packet.name!r}, field {self.name!r}"
+
+    @property
+    def _bits_left(self) -> int:
+        return self._base.size * 8 - sum(group.width for group in self._groups)
+
+    def _add(self, make_group: Callable[..., Bits], *arguments: object) -> None:
+        if self._packet._complete:
+            raise ValueError(f"{self._label}: the packet is already part of a protocol")
+        try:
+            group = make_group(*arguments)
+        except ValueError as error:
+            raise ValueError(f"{self._label}: {error}") from None
+        if group.name is not None and any(group.name == other.name for other in self._groups):
+            raise ValueError(f"{self._label}: there is already a bit group named {group.name!r}")
+        if group.width > self._bits_left:
+            what = "reserved bits" if group.name is None else f"bit group {group.name!r}"
+            raise ValueError(
+                f"{self._label}: {what}: width is {group.width}, "
+                f"but {self._bits_left} of {self._base.size * 8} bits are left"
+            )
+        self._groups.append(group)
+
+    def _to_field(self) -> Field:
+        left = self._bits_left
+        if left:
+            raise ValueError(
+                f"{self._label}: {left} of {self._base.size * 8} bits are not declared, "
+                f"add them or use reserved({left})"
+            )
+        return Field(self.name, BitfieldType(self._base, self._groups, self._bit_order))
+
+
 class Packet:
     """A packet built one field at a time, in the order of the wire.
 
     There is one method for each base type, one for the enums stored in each
-    integer type, and one for the arrays of each of them. With
+    integer type, and one for the arrays of each of them. The groups of a bitfield
+    are added to the object returned by its method. With
     ``var_length=True`` the length of an array is the maximum: a field named
     ``<name>_length``, right before the array, holds the number of valid elements.
 
@@ -92,7 +164,7 @@ class Packet:
     def __init__(self, name: str) -> None:
         _check_name(name, "packet name")
         self.name = name
-        self._fields: dict[str, Field] = {}
+        self._fields: dict[str, Field | Bitfield] = {}
         self._complete = False
 
     def u8(self, name: str) -> None:
@@ -263,7 +335,31 @@ class Packet:
         """Add an array of enums stored in signed integers of 64 bits."""
         self._add(_enum_array, name, enum, types.i64, length, var_length)
 
-    def _add(self, make_fields: Callable[..., list[Field]], name: str, *arguments: object) -> None:
+    def bitfield_u8(self, name: str, *, bit_order: Literal["lsb", "msb"] = "lsb") -> Bitfield:
+        """Add groups of bits stored in an unsigned integer of 8 bits."""
+        return self._add_bitfield(name, types.u8, bit_order)
+
+    def bitfield_u16(self, name: str, *, bit_order: Literal["lsb", "msb"] = "lsb") -> Bitfield:
+        """Add groups of bits stored in an unsigned integer of 16 bits."""
+        return self._add_bitfield(name, types.u16, bit_order)
+
+    def bitfield_u32(self, name: str, *, bit_order: Literal["lsb", "msb"] = "lsb") -> Bitfield:
+        """Add groups of bits stored in an unsigned integer of 32 bits."""
+        return self._add_bitfield(name, types.u32, bit_order)
+
+    def bitfield_u64(self, name: str, *, bit_order: Literal["lsb", "msb"] = "lsb") -> Bitfield:
+        """Add groups of bits stored in an unsigned integer of 64 bits."""
+        return self._add_bitfield(name, types.u64, bit_order)
+
+    def _add_bitfield(
+        self, name: str, base: BaseType, bit_order: Literal["lsb", "msb"]
+    ) -> Bitfield:
+        self._add(_bitfield, name, self, base, bit_order)
+        return self._fields[name]
+
+    def _add(
+        self, make_fields: Callable[..., list[Field | Bitfield]], name: str, *arguments: object
+    ) -> None:
         label = f"packet {self.name!r}, field {name!r}"
         if self._complete:
             raise ValueError(f"{label}: the packet is already part of a protocol")
@@ -276,18 +372,33 @@ class Packet:
                 raise ValueError(f"{label}: the packet already has a field named {field.name!r}")
         self._fields.update({field.name: field for field in fields})
 
+    def _to_struct(self) -> StructType:
+        fields = self._fields.values()
+        return StructType(
+            self.name, [f._to_field() if isinstance(f, Bitfield) else f for f in fields]
+        )
 
-def _check_enums(packets: Sequence[Packet]) -> None:
+
+def _bitfield(
+    name: str, packet: Packet, base: BaseType, bit_order: Literal["lsb", "msb"]
+) -> list[Bitfield]:
+    _check_name(name, "field name")
+    if bit_order not in ("lsb", "msb"):
+        raise ValueError(f"bit_order must be 'lsb' or 'msb', not {bit_order!r}")
+    return [Bitfield(packet, name, base, bit_order)]
+
+
+def _check_enums(structs: Iterable[StructType]) -> None:
     """Check that fields with the same enum name have the same enum and size."""
     known: dict[str, tuple[EnumType, str]] = {}
-    for packet in packets:
-        for field in packet._fields.values():
+    for struct in structs:
+        for field in struct.fields:
             type_ = field.type
             if isinstance(type_, (ArrayType, VarArrayType)):
                 type_ = type_.element
             if not isinstance(type_, EnumType):
                 continue
-            where = f"{packet.name}.{field.name}"
+            where = f"{struct.name}.{field.name}"
             other, other_where = known.setdefault(type_.name.lower(), (type_, where))
             if other.values != type_.values or other.name != type_.name:
                 raise ValueError(
@@ -318,10 +429,10 @@ class Protocol:
             key = packet.name.lower()
             if key in structs:
                 raise ValueError(f"protocol {name!r}: more than one packet named {packet.name!r}")
-            structs[key] = StructType(packet.name, list(packet._fields.values()))
+            structs[key] = packet._to_struct()
 
         try:
-            _check_enums(packets)
+            _check_enums(structs.values())
         except ValueError as error:
             raise ValueError(f"protocol {name!r}: {error}") from None
 
