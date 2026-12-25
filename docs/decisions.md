@@ -129,6 +129,7 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 | D-052 | 2026-12-25 | Development dependencies are listed in `requirements-dev.txt` with exact versions, not in `pyproject.toml`. This extends D-041 and D-044. |
 | D-053 | 2026-12-25 | Linter and formatter: **Ruff**, with its default rules and lines up to 100 characters. It runs only in CI, recognized by the environment variable `CI=true`. |
 | D-054 | 2026-12-25 | Coverage of lines and branches is shown by **pytest-cov** at every test run, with no minimum threshold. |
+| D-055 | 2026-12-25 | `scripts/check.py` runs linter, format check and tests, never modifies files and runs every check even if one fails. |
 
 ## 6. Deferred
 
