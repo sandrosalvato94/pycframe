@@ -4,15 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pycframe"
-version = "0.1.0"
+version = "0.1.0.dev0"
 description = "Python generator of C pack/unpack modules from a protocol message description."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
-
-[project.optional-dependencies]
-dev = ["pytest"]
 
 [project.urls]
 Repository = "https://github.com/sandrosalvato94/pycframe"
