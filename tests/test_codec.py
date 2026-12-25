@@ -52,7 +52,12 @@ def motor_protocol():
     command.enum_u8("direction", direction)
     command.enum_i16("fault", fault, endian="big")
     command.enum_u8("previous", direction)
-    return Protocol("motor", [status, command])
+    history = Packet("history")
+    history.u32("time")
+    history.array_i16("samples", 4)
+    history.array_enum_u8("directions", direction, 3)
+    history.u8("code")
+    return Protocol("motor", [status, command, history])
 
 
 def write_main(folder, includes, body):
@@ -114,15 +119,24 @@ def test_bytes_of_every_type(tmp_path, endian):
             one_byte = len(bytes.fromhex(big)) == 1
             options = {} if one_byte else {"endian": order}
             on_wire = big.split() if (order or endian) == "big" else big.split()[::-1]
+            zeros = ["00"] * len(on_wire)
+            zero = "false" if type_ == "bool8" else "0"
             getattr(packet, type_)(name, **options)
-            wire += on_wire
+            getattr(packet, f"array_{type_}")(f"a_{name}", 3, **options)
+            getattr(packet, f"array_{type_}")(f"one_{name}", 1, **options)
+            wire += [*on_wire, *on_wire, *zeros, *on_wire, *on_wire]
             fields.append((name, value))
+            fields += [(f"a_{name}[{i}]", v) for i, v in enumerate((value, zero, value))]
+            fields.append((f"one_{name}[0]", value))
             if type_[0] in "ui":  # the same integer as an enum
                 number = int.from_bytes(bytes.fromhex(big), signed=type_[0] == "i")
                 enum = Enum(f"e_{type_}", {"ZERO": 0, "VALUE": number})
+                constant = f"APP_E_{type_.upper()}_VALUE"
                 getattr(packet, f"enum_{type_}")(f"e_{name}", enum, **options)
-                wire += on_wire
-                fields.append((f"e_{name}", f"APP_E_{type_.upper()}_VALUE"))
+                getattr(packet, f"array_enum_{type_}")(f"ae_{name}", enum, 2, **options)
+                wire += [*on_wire, *zeros, *on_wire]
+                fields.append((f"e_{name}", constant))
+                fields += [(f"ae_{name}[0]", "0"), (f"ae_{name}[1]", constant)]
     size = len(wire)
     Protocol("app", [packet], endian=endian).generate(tmp_path, pack_unpack=True)
     lines = [
@@ -237,6 +251,54 @@ def test_wrong_enum_values(tmp_path):
     run_c(tmp_path)
 
 
+def test_arrays(tmp_path):
+    motor_protocol().generate(tmp_path, pack_unpack=True)
+    wire = c_bytes("04030201 0100 FEFF 0300 FCFF 01 00 01 A5")
+    body = f"""\
+    static const uint8_t wire[16] = {{{wire}}};
+    const motor_history_t good = {{0x01020304u, {{1, -2, 3, -4}}, {{1u, 0u, 1u}}, 0xA5u}};
+    motor_history_t in = good, out;
+    uint8_t buf[17];
+    size_t length = 0u;
+    size_t i;
+
+    memset(buf, 0xEE, sizeof buf);
+    CHECK(motor_history_pack(&in, buf, 16u, &length) == PCF_OK);
+    CHECK(length == 16u);
+    CHECK(memcmp(buf, wire, 16u) == 0);
+    CHECK(buf[16] == 0xEEu);
+    CHECK(motor_history_unpack(&out, wire, 16u, &length) == PCF_OK);
+    CHECK(out.time == good.time && out.code == good.code);
+    for (i = 0u; i < 4u; i++) {{
+        CHECK(out.samples[i] == good.samples[i]);
+    }}
+    for (i = 0u; i < 3u; i++) {{
+        CHECK(out.directions[i] == good.directions[i]);
+    }}
+
+    /* A wrong enum in each position: after the error nothing is written. */
+    length = 99u;
+    out.time = 5u;
+    for (i = 0u; i < 3u; i++) {{
+        memset(buf, 0xEE, sizeof buf);
+        in = good;
+        in.directions[i] = 2u;
+        CHECK(motor_history_pack(&in, buf, 16u, &length) == PCF_ERR_BAD_ENUM);
+        CHECK(buf[0] == 0xEEu && buf[15] == 0xEEu);
+
+        memcpy(buf, wire, 16u);
+        buf[12u + i] = 2u;
+        CHECK(motor_history_unpack(&out, buf, 16u, &length) == PCF_ERR_BAD_ENUM);
+    }}
+    CHECK(out.time == 5u);
+    CHECK(motor_history_pack(&good, buf, 15u, &length) == PCF_ERR_BUF_TOO_SMALL);
+    CHECK(motor_history_unpack(&out, wire, 15u, &length) == PCF_ERR_BUF_TOO_SMALL);
+    CHECK(length == 99u);
+"""
+    write_main(tmp_path, '#include "motor_proto.h"', body)
+    run_c(tmp_path)
+
+
 def test_every_function_has_one_return(tmp_path):
     motor_protocol().generate(tmp_path, pack_unpack=True)
     for name in ("motor_proto.c", "pcf_runtime.c"):
@@ -256,18 +318,18 @@ def test_only_the_header_by_default(tmp_path):
 @pytest.mark.parametrize(
     "add",
     [
-        lambda p: p.array_u8("a", 2),
         lambda p: p.array_u8("a", 2, var_length=True),
-        lambda p: p.array_enum_u8("a", Enum("mode", {"IDLE": 0}), 2),
+        lambda p: p.array_enum_u8("a", Enum("mode", {"IDLE": 0}), 2, var_length=True),
         lambda p: p.bitfield_u8("a").reserved(8),
         lambda p: p.struct("a", new_item()),
+        lambda p: p.array_struct("a", new_item(), 2),
     ],
 )
 def test_other_types_are_not_supported_yet(tmp_path, add):
     packet = Packet("msg")
     packet.u8("first")
     add(packet)
-    with pytest.raises(ValueError, match="field 'a.*only base types and enums for now"):
+    with pytest.raises(ValueError, match="field 'a.*only base types, enums and their arrays"):
         Protocol("app", [packet]).generate(tmp_path / "output", pack_unpack=True)
     assert not (tmp_path / "output").exists()
 

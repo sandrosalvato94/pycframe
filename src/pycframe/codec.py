@@ -5,7 +5,7 @@ from importlib.resources import files
 from typing import Literal
 
 from pycframe.cgen import _INDENT, _enum_constant, _signatures, _size_macros
-from pycframe.types import BaseType, EnumType, Kind, StructType
+from pycframe.types import ArrayType, BaseType, EnumType, Kind, StructType
 
 RUNTIME_FILES = ("pcf_runtime.h", "pcf_runtime.c")
 
@@ -38,7 +38,7 @@ def _is_valid(protocol: str, enum: EnumType) -> str:
 
 def _enum_checks(protocol: str, messages: Sequence[StructType]) -> Iterator[str]:
     """Return one function for each enum, which tells if a value is one of its own."""
-    types = [field.type for message in messages for field in message.fields]
+    types = [_element(field.type) for message in messages for field in message.fields]
     enums = {type_.name.lower(): type_ for type_ in types if isinstance(type_, EnumType)}
     for enum in enums.values():
         cases = "\n".join(
@@ -67,32 +67,69 @@ def _functions(protocol: str, message: StructType, endian: str) -> Iterator[str]
     # Each check is a wrong condition with its error. They all come before the first write.
     pack_checks = [(f"buf_len < {max_size}", "PCF_ERR_BUF_TOO_SMALL")]
     unpack_checks = [(f"buf_len < {min_size}", "PCF_ERR_BUF_TOO_SMALL")]
+    # The enums of the arrays need loops, which cannot be conditions.
+    pack_loops, unpack_loops = [], []
     pack, unpack = [], []
     offset = 0
     for field in message.fields:
-        type_ = field.type
+        type_ = _element(field.type)
         if not isinstance(type_, (BaseType, EnumType)):
             raise ValueError(
-                f"message {message.name!r}, field {field.name!r}: "
-                "pack/unpack supports only base types and enums for now"
+                f"message {message.name!r}, field {field.name!r}: pack/unpack supports "
+                "only base types, enums and their arrays of fixed length for now"
             )
         order = "le" if (field.endian or endian) == "little" else "be"
-        member = f"msg->{field.name}"
         base = type_.base if isinstance(type_, EnumType) else type_
-        write, value = _wire(base, member, offset, order)
+        length = field.type.length if isinstance(field.type, ArrayType) else None
+        member = f"msg->{field.name}" if length is None else f"msg->{field.name}[i]"
+        index = str(offset) if length is None else _array_index(offset, type_.size)
+        write, value = _wire(base, member, index, order)
+        read = f"{member} = {value};"
         if isinstance(type_, EnumType):
             is_valid = _is_valid(protocol, type_)
-            pack_checks.append((f"!{is_valid}({member})", "PCF_ERR_BAD_ENUM"))
-            unpack_checks.append((f"!{is_valid}({value})", "PCF_ERR_BAD_ENUM"))
-        pack.append(write)
-        unpack.append(f"{member} = {value};")
-        offset += type_.size
+            wrong_member, wrong_value = f"!{is_valid}({member})", f"!{is_valid}({value})"
+            if length is None:
+                pack_checks.append((wrong_member, "PCF_ERR_BAD_ENUM"))
+                unpack_checks.append((wrong_value, "PCF_ERR_BAD_ENUM"))
+            else:
+                error = [f"{_INDENT}status = PCF_ERR_BAD_ENUM;", "}"]
+                pack_loops += _for(length, [f"if ({wrong_member}) {{", *error])
+                unpack_loops += _for(length, [f"if ({wrong_value}) {{", *error])
+        pack += [write] if length is None else _for(length, [write])
+        unpack += [read] if length is None else _for(length, [read])
+        offset += field.type.size
 
     pack += ["", f"*out_len = {offset}u;"]
     unpack += ["", f"*consumed = {offset}u;"]
     pack_signature, unpack_signature = _signatures(protocol, message)
-    yield _function(pack_signature, "out_len", pack_checks, pack)
-    yield _function(unpack_signature, "consumed", unpack_checks, unpack)
+    yield _function(pack_signature, "out_len", pack_checks, _after(pack_loops, pack))
+    yield _function(unpack_signature, "consumed", unpack_checks, _after(unpack_loops, unpack))
+
+
+def _element(type_: object) -> object:
+    """Return the type of the elements of an array of fixed length, or the type itself."""
+    return type_.element if isinstance(type_, ArrayType) else type_
+
+
+def _array_index(offset: int, size: int) -> str:
+    """Return the position in the buffer of the element ``i`` of an array."""
+    index = "i" if size == 1 else f"({size}u * i)"
+    return f"{offset}u + {index}"
+
+
+def _indented(lines: Sequence[str]) -> list[str]:
+    return [f"{_INDENT}{line}" if line else "" for line in lines]
+
+
+def _for(length: int, lines: Sequence[str]) -> list[str]:
+    return [f"for (size_t i = 0u; i < {length}u; i++) {{", *_indented(lines), "}"]
+
+
+def _after(loops: Sequence[str], statements: Sequence[str]) -> list[str]:
+    """Return the statements, executed only if the loops do not find errors."""
+    if not loops:
+        return list(statements)
+    return [*loops, "", "if (status == PCF_OK) {", *_indented(statements), "}"]
 
 
 def _function(
@@ -102,7 +139,7 @@ def _function(
         f"{_INDENT}}} else if ({wrong}) {{\n{_INDENT * 2}status = {error};\n"
         for wrong, error in checks
     )
-    body = "\n".join(f"{_INDENT * 2}{line}" if line else "" for line in statements)
+    body = "\n".join(_indented(_indented(statements)))
     return f"""{signature}
 {{
     pcf_status_t status = PCF_OK;
@@ -118,9 +155,9 @@ def _function(
 """
 
 
-def _wire(type_: BaseType, member: str, offset: int, order: str) -> tuple[str, str]:
+def _wire(type_: BaseType, member: str, index: str, order: str) -> tuple[str, str]:
     """Return the statement that writes the member and the expression that reads it."""
-    byte = f"buf[{offset}]"
+    byte = f"buf[{index}]"
     if type_.kind is Kind.BOOL:
         return f"{byte} = {member} ? 1u : 0u;", f"({byte} != 0u)"
 

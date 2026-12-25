@@ -85,6 +85,7 @@ YAML (future) ──┘
 | D-070 | 2026-12-25 | On unpack, every byte of a `bool8` other than 0 is `true`. |
 | D-071 | 2026-12-25 | With pack/unpack, the protocol name `pcf` is reserved for the runtime, and an enum value that gives the same constant as a message size is an error. |
 | D-072 | 2026-12-25 | The value of an enum is checked **by both pack and unpack**, before anything is written: an unexpected value gives `PCF_ERR_BAD_ENUM` for the whole message. A device that adds a value needs the others to be updated. |
+| D-073 | 2026-12-25 | Arrays are packed and unpacked with a **`for` loop**, whatever their length: the size of the code does not depend on it, and variable-length arrays can use the same form. The enums of an array are all checked before anything is written. |
 
 ### API shape (D-031)
 

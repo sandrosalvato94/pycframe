@@ -137,3 +137,69 @@ pcf_status_t motor_command_unpack(motor_command_t *msg,
 
     return status;
 }
+
+pcf_status_t motor_history_pack(const motor_history_t *msg,
+                                uint8_t *buf, size_t buf_len, size_t *out_len)
+{
+    pcf_status_t status = PCF_OK;
+
+    if ((msg == NULL) || (buf == NULL) || (out_len == NULL)) {
+        status = PCF_ERR_NULL_PTR;
+    } else if (buf_len < MOTOR_HISTORY_MAX_SIZE) {
+        status = PCF_ERR_BUF_TOO_SMALL;
+    } else {
+        for (size_t i = 0u; i < 3u; i++) {
+            if (!motor_direction_is_valid(msg->directions[i])) {
+                status = PCF_ERR_BAD_ENUM;
+            }
+        }
+
+        if (status == PCF_OK) {
+            pcf_put_u32_le(&buf[0], msg->time);
+            for (size_t i = 0u; i < 4u; i++) {
+                pcf_put_u16_le(&buf[4u + (2u * i)], (uint16_t)msg->samples[i]);
+            }
+            for (size_t i = 0u; i < 3u; i++) {
+                buf[12u + i] = msg->directions[i];
+            }
+            buf[15] = msg->code;
+
+            *out_len = 16u;
+        }
+    }
+
+    return status;
+}
+
+pcf_status_t motor_history_unpack(motor_history_t *msg,
+                                  const uint8_t *buf, size_t buf_len, size_t *consumed)
+{
+    pcf_status_t status = PCF_OK;
+
+    if ((msg == NULL) || (buf == NULL) || (consumed == NULL)) {
+        status = PCF_ERR_NULL_PTR;
+    } else if (buf_len < MOTOR_HISTORY_MIN_SIZE) {
+        status = PCF_ERR_BUF_TOO_SMALL;
+    } else {
+        for (size_t i = 0u; i < 3u; i++) {
+            if (!motor_direction_is_valid(buf[12u + i])) {
+                status = PCF_ERR_BAD_ENUM;
+            }
+        }
+
+        if (status == PCF_OK) {
+            msg->time = pcf_get_u32_le(&buf[0]);
+            for (size_t i = 0u; i < 4u; i++) {
+                msg->samples[i] = (int16_t)pcf_get_u16_le(&buf[4u + (2u * i)]);
+            }
+            for (size_t i = 0u; i < 3u; i++) {
+                msg->directions[i] = buf[12u + i];
+            }
+            msg->code = buf[15];
+
+            *consumed = 16u;
+        }
+    }
+
+    return status;
+}
