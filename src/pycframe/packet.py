@@ -1,6 +1,6 @@
 """Python front-end: describes packets step by step and fills the internal model."""
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -52,12 +52,14 @@ def _enum_type(enum: Enum, base: BaseType) -> EnumType:
     return EnumType(enum.name, base, enum.values)
 
 
-def _value(name: str, type_: BaseType | EnumType) -> list[Field]:
+def _value(name: str, type_: BaseType | EnumType | StructType) -> list[Field]:
     _check_name(name, "field name")
     return [Field(name, type_)]
 
 
-def _array(name: str, element: BaseType | EnumType, length: int, var_length: bool) -> list[Field]:
+def _array(
+    name: str, element: BaseType | EnumType | StructType, length: int, var_length: bool
+) -> list[Field]:
     _check_name(name, "field name")
     fixed = Field(name, ArrayType(element, length))
     if not isinstance(var_length, bool):
@@ -124,7 +126,7 @@ class Bitfield:
 
     def _add(self, make_group: Callable[..., Bits], *arguments: object) -> None:
         if self._packet._complete:
-            raise ValueError(f"{self._label}: the packet is already part of a protocol")
+            raise ValueError(f"{self._label}: the packet is complete, it is already used")
         try:
             group = make_group(*arguments)
         except ValueError as error:
@@ -158,7 +160,8 @@ class Packet:
     ``var_length=True`` the length of an array is the maximum: a field named
     ``<name>_length``, right before the array, holds the number of valid elements.
 
-    A packet is complete when it becomes part of a protocol.
+    A packet is complete when it is used, in a protocol or as a field of another
+    packet: later fields are an error.
     """
 
     def __init__(self, name: str) -> None:
@@ -351,6 +354,18 @@ class Packet:
         """Add groups of bits stored in an unsigned integer of 64 bits."""
         return self._add_bitfield(name, types.u64, bit_order)
 
+    def struct(self, name: str, packet: "Packet") -> None:
+        """Add another packet, stored in a struct of its own type."""
+        self._add(_struct_value, name, self, packet)
+        packet._complete = True
+
+    def array_struct(
+        self, name: str, packet: "Packet", length: int, *, var_length: bool = False
+    ) -> None:
+        """Add an array of another packet."""
+        self._add(_struct_array, name, self, packet, length, var_length)
+        packet._complete = True
+
     def _add_bitfield(
         self, name: str, base: BaseType, bit_order: Literal["lsb", "msb"]
     ) -> Bitfield:
@@ -362,7 +377,7 @@ class Packet:
     ) -> None:
         label = f"packet {self.name!r}, field {name!r}"
         if self._complete:
-            raise ValueError(f"{label}: the packet is already part of a protocol")
+            raise ValueError(f"{label}: the packet is complete, it is already used")
         try:
             fields = make_fields(name, *arguments)
         except ValueError as error:
@@ -373,6 +388,8 @@ class Packet:
         self._fields.update({field.name: field for field in fields})
 
     def _to_struct(self) -> StructType:
+        if not self._fields:
+            raise ValueError(f"packet {self.name!r} has no fields")
         fields = self._fields.values()
         return StructType(
             self.name, [f._to_field() if isinstance(f, Bitfield) else f for f in fields]
@@ -388,14 +405,53 @@ def _bitfield(
     return [Bitfield(packet, name, base, bit_order)]
 
 
+def _struct_type(owner: Packet, packet: Packet) -> StructType:
+    if not isinstance(packet, Packet):
+        raise ValueError(f"{packet!r} is not a Packet")
+    # A longer cycle is not possible: the packets already used are complete.
+    if packet is owner:
+        raise ValueError("a packet cannot contain itself")
+    return packet._to_struct()
+
+
+def _struct_value(name: str, owner: Packet, packet: Packet) -> list[Field]:
+    return _value(name, _struct_type(owner, packet))
+
+
+def _struct_array(
+    name: str, owner: Packet, packet: Packet, length: int, var_length: bool
+) -> list[Field]:
+    return _array(name, _struct_type(owner, packet), length, var_length)
+
+
+def _element(field: Field) -> object:
+    """Return the type of the field, or of its elements if it is an array."""
+    type_ = field.type
+    return type_.element if isinstance(type_, (ArrayType, VarArrayType)) else type_
+
+
+def _with_nested(structs: Iterable[StructType]) -> Iterator[StructType]:
+    for struct in structs:
+        nested = [_element(field) for field in struct.fields]
+        yield from _with_nested(type_ for type_ in nested if isinstance(type_, StructType))
+        yield struct
+
+
+def _check_structs(structs: Iterable[StructType]) -> None:
+    """Check that packets with the same name are equal."""
+    known: dict[str, StructType] = {}
+    for struct in structs:
+        # C names are built in one case, so names must differ by more than case.
+        if known.setdefault(struct.name.lower(), struct) != struct:
+            raise ValueError(f"two different packets have the same name {struct.name!r} in C")
+
+
 def _check_enums(structs: Iterable[StructType]) -> None:
     """Check that fields with the same enum name have the same enum and size."""
     known: dict[str, tuple[EnumType, str]] = {}
     for struct in structs:
         for field in struct.fields:
-            type_ = field.type
-            if isinstance(type_, (ArrayType, VarArrayType)):
-                type_ = type_.element
+            type_ = _element(field)
             if not isinstance(type_, EnumType):
                 continue
             where = f"{struct.name}.{field.name}"
@@ -413,7 +469,10 @@ def _check_enums(structs: Iterable[StructType]) -> None:
 
 
 class Protocol:
-    """The packets of a protocol, from which the C code is generated."""
+    """The messages of a protocol, from which the C code is generated.
+
+    The packets used as fields do not need to be listed.
+    """
 
     def __init__(self, name: str, packets: Sequence[Packet]) -> None:
         _check_name(name, "protocol name")
@@ -423,8 +482,6 @@ class Protocol:
         for packet in packets:
             if not isinstance(packet, Packet):
                 raise ValueError(f"protocol {name!r}: {packet!r} is not a Packet")
-            if not packet._fields:
-                raise ValueError(f"protocol {name!r}: packet {packet.name!r} has no fields")
             # C names are built in one case, so names must differ by more than case.
             key = packet.name.lower()
             if key in structs:
@@ -432,7 +489,9 @@ class Protocol:
             structs[key] = packet._to_struct()
 
         try:
-            _check_enums(structs.values())
+            used = list(_with_nested(structs.values()))
+            _check_structs(used)
+            _check_enums(used)
         except ValueError as error:
             raise ValueError(f"protocol {name!r}: {error}") from None
 

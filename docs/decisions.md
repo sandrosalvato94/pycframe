@@ -42,6 +42,7 @@ assigned in blocks by topic and are kept as they are (see `D-050`).
 | D-061 | 2026-12-25 | A class `Protocol` holds the name of the protocol and its packets, and generates the header (`Protocol("motor", [status]).generate_header()`). A packet is complete when it becomes part of a protocol: later fields are an error. This extends D-017. |
 | D-063 | 2026-12-25 | In `Packet`, enums are defined once with the class `Enum` (`Enum("direction", {"FORWARD": 0})`) and used by any number of fields. The field chooses the integer type: `enum_u8(name, enum)`, `array_enum_u8(name, enum, length, var_length=False)`. An enum has **one size in the whole protocol**, because its C constants have a type. This extends D-059. |
 | D-064 | 2026-12-25 | In `Packet`, bitfields are built **step by step from the field**: `flags = packet.bitfield_u8("flags", bit_order="lsb")`, then `flags.bit(name)`, `flags.bits(name, width)` and `flags.reserved(width, value=0)`. A group that does not fit is an error at once; missing bits are found when the packet becomes part of a protocol. This extends D-059. |
+| D-065 | 2026-12-25 | In `Packet`, a nested packet is defined on its own and then used as a field: `struct(name, packet)`, `array_struct(name, packet, length, var_length=False)`. It is **complete as soon as it is used**, so that it cannot change later or contain itself. Only the messages are listed in `Protocol`; different packets with the same name are an error. This extends D-059 and D-061. |
 
 ```
 Python packets ─┐
@@ -151,5 +152,5 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 
 ## 7. Open
 
-- How `Packet` describes nested packets and endianness.
+- How the endianness is described in `Packet` and `Protocol`.
 - How to test the generated pack/unpack functions (round trip).

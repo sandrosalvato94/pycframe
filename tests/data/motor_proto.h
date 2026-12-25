@@ -10,6 +10,11 @@
 #define MOTOR_DIRECTION_REVERSE ((uint8_t)1u)
 
 typedef struct {
+    uint8_t channel;
+    int16_t value;
+} motor_reading_t;
+
+typedef struct {
     uint32_t rpm;
     struct {
         bool ready;
@@ -20,6 +25,9 @@ typedef struct {
     uint8_t data_length;
     uint8_t data[16];
     uint8_t direction;
+    motor_reading_t last;
+    uint8_t readings_length;
+    motor_reading_t readings[4];
 } motor_status_t;
 
 typedef struct {

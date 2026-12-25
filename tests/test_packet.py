@@ -28,8 +28,16 @@ INTEGERS = BASE_TYPES[:8]
 DIRECTION = {"FORWARD": 0, "REVERSE": 1}
 
 
+def new_reading():
+    reading = Packet("reading")
+    reading.u8("channel")
+    reading.i16("value")
+    return reading
+
+
 def motor_protocol():
     direction = Enum("direction", DIRECTION)
+    reading = new_reading()
     status = Packet("status")
     status.u32("rpm")
     flags = status.bitfield_u8("flags")
@@ -40,6 +48,8 @@ def motor_protocol():
     status.array_i16("samples", 4)
     status.array_u8("data", 16, var_length=True)
     status.enum_u8("direction", direction)
+    status.struct("last", reading)
+    status.array_struct("readings", reading, 4, var_length=True)
     history = Packet("history")
     history.f32("speed")
     history.array_u32("log", 256, var_length=True)
@@ -155,7 +165,7 @@ def test_packet_is_complete_once_in_a_protocol():
     packet = Packet("msg")
     packet.u8("a")
     protocol = Protocol("app", [packet])
-    with pytest.raises(ValueError, match="already part of a protocol"):
+    with pytest.raises(ValueError, match="the packet is complete"):
         packet.u8("b")
     assert protocol.generate_header() == header_of_model(Field("a", types.u8))
     assert header_of(packet) == protocol.generate_header()  # it can be in more protocols
@@ -363,5 +373,91 @@ def test_missing_bits_are_found_by_the_protocol():
         Protocol("app", [packet])
     flags.reserved(4)  # a refused protocol does not complete its packets
     Protocol("app", [packet])
-    with pytest.raises(ValueError, match="already part of a protocol"):
+    with pytest.raises(ValueError, match="the packet is complete"):
         flags.bit("late")
+
+
+def test_nested_packets():
+    reading = new_reading()
+    log = Packet("log")
+    log.array_struct("items", reading, 5, var_length=True)
+    packet = Packet("msg")
+    packet.struct("last", reading)
+    packet.array_struct("logs", log, 2)
+    reading_type = StructType("reading", [Field("channel", types.u8), Field("value", types.i16)])
+    items = Field("items", VarArrayType(reading_type, "items_length", 5))
+    log_type = StructType("log", [Field("items_length", types.u8), items])
+    header = header_of(packet)
+    assert header == header_of_model(
+        Field("last", reading_type), Field("logs", ArrayType(log_type, 2))
+    )
+    assert header.count("} app_reading_t;") == 1
+
+
+@pytest.mark.parametrize(
+    ("add", "message"),
+    [
+        (lambda p, r: p.struct("a", "reading"), "'reading' is not a Packet"),
+        (lambda p, r: p.struct("2x", r), "'2x' is not a valid C identifier"),
+        (lambda p, r: p.struct("a", p), "a packet cannot contain itself"),
+        (lambda p, r: p.array_struct("a", p, 2), "a packet cannot contain itself"),
+        (lambda p, r: p.struct("a", Packet("empty")), "packet 'empty' has no fields"),
+        (lambda p, r: p.array_struct("a", r, 0), "array length must be at least 1, not 0"),
+    ],
+)
+def test_wrong_nested_packets(add, message):
+    packet, reading = Packet("msg"), new_reading()
+    packet.u8("first")
+    with pytest.raises(ValueError, match=r"packet 'msg', field ") as error:
+        add(packet, reading)
+    assert message in str(error.value)
+    reading.u8("still_open")  # a refused field does not complete the packet
+
+
+def test_missing_bits_of_a_nested_packet_are_found_at_once():
+    nested = Packet("nested")
+    nested.bitfield_u8("flags").bit("ready")
+    with pytest.raises(ValueError, match=r"packet 'nested', field 'flags': 7 of 8 bits"):
+        Packet("msg").struct("a", nested)
+
+
+@pytest.mark.parametrize("method", ["struct", "array_struct"])
+def test_packet_is_complete_once_used_as_a_field(method):
+    inner, outer = new_reading(), Packet("outer")
+    getattr(outer, method)("inner", inner, *([2] if method == "array_struct" else []))
+    with pytest.raises(ValueError, match="the packet is complete"):
+        inner.u8("late")
+    with pytest.raises(ValueError, match="the packet is complete"):
+        inner.struct("cycle", outer)
+    outer.u8("still_open")
+
+
+def test_nested_packet_can_also_be_a_message():
+    reading, packet = new_reading(), Packet("msg")
+    packet.struct("last", reading)
+    header = Protocol("app", [packet, reading]).generate_header()
+    assert header.count("} app_reading_t;") == 1
+
+
+def test_nested_packets_with_the_same_name_must_be_equal():
+    packet, other = Packet("msg"), Packet("Reading")
+    other.u8("channel")
+    packet.struct("a", new_reading())
+    packet.struct("b", new_reading())
+    Protocol("app", [packet])
+
+    packet = Packet("msg")
+    packet.struct("a", new_reading())
+    packet.struct("b", other)
+    with pytest.raises(ValueError, match="two different packets have the same name 'Reading' in C"):
+        Protocol("app", [packet])
+
+
+def test_enum_has_one_size_in_nested_packets_too():
+    direction = Enum("direction", DIRECTION)
+    inner, outer = Packet("inner"), Packet("outer")
+    inner.enum_u8("a", direction)
+    outer.struct("inner", inner)
+    outer.enum_u16("b", direction)
+    with pytest.raises(ValueError, match=r"it is u8 in inner\.a and u16 in outer\.b"):
+        Protocol("app", [outer])

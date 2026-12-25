@@ -83,8 +83,8 @@ always `length` elements, unless `var_length=True` is given: `length` is then th
 maximum, and a field `<name>_length` with the number of valid elements is added
 right before the array.
 
-A packet is complete when it becomes part of a `Protocol`: fields cannot be added
-to it any more.
+A packet is complete as soon as it is used, in a `Protocol` or inside another
+packet: fields cannot be added to it any more.
 
 ### Enums
 
@@ -129,26 +129,34 @@ The groups must fill the integer exactly: unused bits are declared with
 with `bitfield_u8("flags", bit_order="msb")`. In C the field is a sub-struct with
 one member per group, such as `flags.mode`; reserved bits have no member.
 
+### Nested packets
+
+A packet can be a field of other packets, alone or in an array:
+
+```python
+from pycframe import Packet, Protocol
+
+reading = Packet("reading")
+reading.u8("channel")
+reading.i16("value")
+
+report = Packet("report")
+report.struct("last", reading)
+report.array_struct("log", reading, 10, var_length=True)
+
+Protocol("motor", [report]).generate()
+```
+
+In C each packet has its own type, here `motor_reading_t` and `motor_report_t`.
+Only the messages are listed in `Protocol`: the packets they contain are generated
+as well.
+
 ### Generated files
 
 `generate()` writes in the folder `output`, inside the current one, and creates it
 if missing. Another folder can be given: `motor.generate("src/generated")`. A file
 that has not changed is not written again, so `make` does not compile it for
 nothing. `generate_header()` returns the text without writing it.
-
-### Nested structs
-
-`Packet` does not cover them yet. They can be described with the types of the
-internal model, which is what `Packet` fills:
-
-```python
-from pycframe.cgen import generate_header
-from pycframe.types import ArrayType, Field, StructType, i16, u8
-
-reading = StructType("reading", [Field("channel", u8), Field("value", i16)])
-report = StructType("report", [Field("last", reading), Field("readings", ArrayType(reading, 2))])
-header = generate_header("motor", [report])
-```
 
 ### Names
 
