@@ -37,9 +37,12 @@ assigned in blocks by topic and are kept as they are (see `D-050`).
 | D-018 | 2026-12-23 | Endianness has two levels: an explicit default on the **protocol** and an optional override on the **field**. In an array the override applies to each element. It is an error on structs, arrays of structs and one-byte values. |
 | D-019 | 2026-12-23 | The length of a variable-length array comes from an **earlier field of the same struct**. That field is a plain unsigned integer able to hold the declared maximum; bit groups cannot be used in v1. |
 | D-025 | 2026-12-23 | Array elements can be **any struct**, including structs with a variable size. In that case the length must be in elements, not in bytes. |
+| D-059 | 2026-12-25 | Messages are described **step by step with the class `Packet`**, with one method for each base type (`packet.u8("a")`) and an explicit name (`Packet("status")`), instead of one Python class for each message. `Packet` fills the internal model of D-011. This replaces D-010. |
+| D-060 | 2026-12-25 | In `Packet`, arrays have one method for each base type: `array_u8(name, length, var_length=False)`. `length` is always a number. With `var_length=True` it is the maximum, and a field `<name>_length`, of the smallest type that holds it, is added right before the array. The internal model still accepts any earlier field, as in D-019. This extends D-015. |
+| D-061 | 2026-12-25 | A class `Protocol` holds the name of the protocol and its packets, and generates the header (`Protocol("motor", [status]).generate_header()`). A packet is complete when it becomes part of a protocol: later fields are an error. This extends D-017. |
 
 ```
-Python classes ─┐
+Python packets ─┐
                 ├─►  Internal model  ─►  C generator (.h / .c)
 YAML (future) ──┘
 ```
@@ -71,6 +74,7 @@ YAML (future) ──┘
 | D-046 | 2026-12-23 | The bit groups of a bitfield field are members of a **sub-struct named after the field** (`msg.flags.ready`), so different fields can use the same group names. A field with only reserved bits has no member. |
 | D-047 | 2026-12-23 | `generate_header(protocol, structs)` returns the text of `<protocol>_proto.h`: enum constants and one typedef for each struct, nested structs included. **It can be used without pack/unpack** and does not need the runtime. Pack/unpack declarations will be added to the same file **only on explicit request**; the default output stays without them. A firmware that needs both uses the complete header. The signature is **provisional**: it may change when the model describes the protocol (default endianness, messages, prefix). |
 | D-048 | 2026-12-23 | The generated C is tested in two ways: the text of a complete example is compared with an expected file, and headers are **checked by GCC or Clang at compile time** (`-std=c99 -Wall -Wextra -Wpedantic -Werror -fsyntax-only`). No executable is created, because antivirus programs often stop new unsigned ones. Without a compiler these tests are skipped. The total size of a struct is not checked, because padding depends on the target. |
+| D-062 | 2026-12-25 | `Protocol.generate()` writes the generated files, by default in the folder **`output`**, relative to the current one and created if missing. Nothing is written if the description has errors, an unchanged file is not written again, and line endings are always LF. `generate_header()` still returns the text. |
 
 ### API shape (D-031)
 
@@ -145,5 +149,5 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 
 ## 7. Open
 
-- Detailed design of the Python description classes.
+- How `Packet` describes enums, bitfields, nested packets and endianness.
 - How to test the generated pack/unpack functions (round trip).
