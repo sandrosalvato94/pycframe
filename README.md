@@ -107,6 +107,28 @@ Protocol("motor", [command]).generate()
 The fields are stored as integers (`uint8_t`), with one constant per value, such
 as `MOTOR_DIRECTION_FORWARD`. An enum has the same size in the whole protocol.
 
+### Bitfields
+
+A bitfield divides an unsigned integer into groups of bits, added one at a time to
+the object returned by `bitfield_u8`..`bitfield_u64`:
+
+```python
+from pycframe import Packet, Protocol
+
+report = Packet("report")
+flags = report.bitfield_u8("flags")
+flags.bit("ready")
+flags.bits("mode", 3)
+flags.reserved(4)
+
+Protocol("motor", [report]).generate()
+```
+
+The groups must fill the integer exactly: unused bits are declared with
+`reserved()`. The first group starts from bit 0, or from the most significant bit
+with `bitfield_u8("flags", bit_order="msb")`. In C the field is a sub-struct with
+one member per group, such as `flags.mode`; reserved bits have no member.
+
 ### Generated files
 
 `generate()` writes in the folder `output`, inside the current one, and creates it
@@ -114,28 +136,19 @@ if missing. Another folder can be given: `motor.generate("src/generated")`. A fi
 that has not changed is not written again, so `make` does not compile it for
 nothing. `generate_header()` returns the text without writing it.
 
-### Bitfields and nested structs
+### Nested structs
 
 `Packet` does not cover them yet. They can be described with the types of the
 internal model, which is what `Packet` fills:
 
 ```python
 from pycframe.cgen import generate_header
-from pycframe.types import ArrayType, BitfieldType, Bits, Field, StructType, i16, u8
+from pycframe.types import ArrayType, Field, StructType, i16, u8
 
 reading = StructType("reading", [Field("channel", u8), Field("value", i16)])
-report = StructType(
-    "report",
-    [
-        Field("flags", BitfieldType(u8, [Bits("ready", 1), Bits("mode", 3), Bits.reserved(4)])),
-        Field("readings", ArrayType(reading, 2)),
-    ],
-)
+report = StructType("report", [Field("last", reading), Field("readings", ArrayType(reading, 2))])
 header = generate_header("motor", [report])
 ```
-
-A bitfield becomes a sub-struct with one member per group; reserved bits have no
-member.
 
 ### Names
 

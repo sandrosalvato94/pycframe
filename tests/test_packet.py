@@ -10,7 +10,15 @@ from test_cgen_compiled import COMPILER, FLAGS
 
 from pycframe import Enum, Packet, Protocol, types
 from pycframe.cgen import generate_header
-from pycframe.types import ArrayType, EnumType, Field, StructType, VarArrayType
+from pycframe.types import (
+    ArrayType,
+    BitfieldType,
+    Bits,
+    EnumType,
+    Field,
+    StructType,
+    VarArrayType,
+)
 
 EXPECTED = Path(__file__).parent / "data" / "motor_proto.h"
 
@@ -24,6 +32,10 @@ def motor_protocol():
     direction = Enum("direction", DIRECTION)
     status = Packet("status")
     status.u32("rpm")
+    flags = status.bitfield_u8("flags")
+    flags.bit("ready")
+    flags.bits("mode", 3)
+    flags.reserved(4)
     status.bool8("ready")
     status.array_i16("samples", 4)
     status.array_u8("data", 16, var_length=True)
@@ -273,3 +285,83 @@ def test_equal_enums_can_be_defined_twice():
     packet.enum_u8("a", Enum("mode", {"IDLE": 0}))
     packet.enum_u8("b", Enum("mode", {"IDLE": 0}))
     assert header_of(packet).count("#define APP_MODE_IDLE") == 1
+
+
+@pytest.mark.parametrize("name", INTEGERS[:4])
+@pytest.mark.parametrize("bit_order", ["lsb", "msb"])
+def test_every_unsigned_type_has_its_bitfield_method(name, bit_order):
+    base = getattr(types, name)
+    rest = base.size * 8 - 6
+    packet = Packet("msg")
+    flags = getattr(packet, f"bitfield_{name}")("flags", bit_order=bit_order)
+    flags.bit("ready")
+    flags.reserved(3, 5)
+    packet.u8("after")  # the groups can be added later: the field keeps its place
+    flags.bits("mode", 2)
+    flags.reserved(rest)
+    groups = [Bits("ready", 1), Bits.reserved(3, 5), Bits("mode", 2), Bits.reserved(rest)]
+    expected = [
+        Field("flags", BitfieldType(base, groups, bit_order)),
+        Field("after", types.u8),
+    ]
+    # The bit order and the reserved value are not visible in the header.
+    assert Protocol("app", [packet])._structs == [StructType("msg", expected)]
+
+
+def test_bit_order_is_lsb_by_default():
+    packet = Packet("msg")
+    packet.bitfield_u8("flags").bits("all", 8)
+    assert Protocol("app", [packet])._structs[0].fields[0].type.bit_order == "lsb"
+
+
+@pytest.mark.parametrize(
+    ("add", "message"),
+    [
+        (lambda f: f.bit("2x"), "'2x' is not a valid C identifier"),
+        (lambda f: f.bits(None, 2), "bit group name None is not a string"),
+        (lambda f: f.bit("ready"), "already a bit group named 'ready'"),
+        (lambda f: f.bits("a", 0), "width must be between 1 and 64, not 0"),
+        (lambda f: f.bits("a", "2"), "width '2' is not an integer"),
+        (lambda f: f.bits("a", 8), "bit group 'a': width is 8, but 7 of 8 bits are left"),
+        (lambda f: f.reserved(8), "reserved bits: width is 8, but 7 of 8 bits are left"),
+        (lambda f: f.reserved(2, 4), "value 4 does not fit in 2 bits"),
+    ],
+)
+def test_wrong_bit_groups(add, message):
+    packet = Packet("msg")
+    flags = packet.bitfield_u8("flags")
+    flags.bit("ready")
+    with pytest.raises(ValueError, match=r"packet 'msg', field 'flags': ") as error:
+        add(flags)
+    assert message in str(error.value)
+    flags.bits("rest", 7)  # the refused group leaves nothing behind
+    assert "uint8_t rest;" in header_of(packet)
+
+
+@pytest.mark.parametrize(
+    ("add", "message"),
+    [
+        (lambda p: p.bitfield_u8("2x"), "'2x' is not a valid C identifier"),
+        (lambda p: p.bitfield_u8("a"), "already has a field named 'a'"),
+        (lambda p: p.bitfield_u8("b", bit_order="big"), "must be 'lsb' or 'msb', not 'big'"),
+    ],
+)
+def test_wrong_bitfields(add, message):
+    packet = Packet("msg")
+    packet.u8("a")
+    with pytest.raises(ValueError, match=r"packet 'msg', field ") as error:
+        add(packet)
+    assert message in str(error.value)
+
+
+def test_missing_bits_are_found_by_the_protocol():
+    packet = Packet("status")
+    flags = packet.bitfield_u8("flags")
+    flags.bits("mode", 4)
+    message = r"^packet 'status', field 'flags': 4 of 8 bits are not declared, .* reserved\(4\)$"
+    with pytest.raises(ValueError, match=message):
+        Protocol("app", [packet])
+    flags.reserved(4)  # a refused protocol does not complete its packets
+    Protocol("app", [packet])
+    with pytest.raises(ValueError, match="already part of a protocol"):
+        flags.bit("late")

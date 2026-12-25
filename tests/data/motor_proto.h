@@ -11,6 +11,10 @@
 
 typedef struct {
     uint32_t rpm;
+    struct {
+        bool ready;
+        uint8_t mode;
+    } flags;
     bool ready;
     int16_t samples[4];
     uint8_t data_length;
