@@ -122,7 +122,17 @@ py -3.13 -m venv .venv
 `run_tests.py` installs the package and runs the tests against the installed
 copy, so it needs an internet connection to download the build tools. Its
 arguments are passed on to pytest. The tests that check the generated C need GCC
-or Clang on the `PATH` and are skipped without them.
+or Clang on the `PATH` and are skipped without them. Every run shows the line and
+branch coverage.
+
+Before a merge, run all the checks:
+
+```powershell
+.venv\Scripts\python scripts\check.py
+```
+
+The linter and the format check (Ruff) run only in CI: elsewhere `check.py` skips
+them and says so.
 
 The working rules of the project are in [docs/workflow.md](docs/workflow.md).
 

@@ -19,3 +19,11 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = ["--cov", "--cov-report=term-missing"]
+
+[tool.coverage.run]
+source_pkgs = ["pycframe"]
+branch = true
+
+[tool.ruff]
+line-length = 100
