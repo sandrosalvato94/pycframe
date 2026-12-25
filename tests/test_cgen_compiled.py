@@ -108,8 +108,7 @@ def test_members_keep_the_order_of_the_fields(check_c):
     kinds = [types.u8, types.u32, types.u16, types.u64]
     struct = StructType("msg", [Field(n, t) for n, t in zip(names, kinds)])
     lines = [
-        f"CHECK(offsetof(app_msg_t, {a}) < offsetof(app_msg_t, {b}));"
-        for a, b in pairwise(names)
+        f"CHECK(offsetof(app_msg_t, {a}) < offsetof(app_msg_t, {b}));" for a, b in pairwise(names)
     ]
     check_c([struct], "\n".join(lines))
 
