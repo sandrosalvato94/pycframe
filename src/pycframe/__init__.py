@@ -1,4 +1,4 @@
-"""PyCFrame: generate C pack/unpack modules from a protocol message description."""
+"""PyCFrame: generate C99 data types from a Python description of serial protocol messages."""
 
 from importlib.metadata import version
 
