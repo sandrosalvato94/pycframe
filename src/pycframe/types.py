@@ -15,12 +15,45 @@ from typing import Literal
 _C_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 _C99_KEYWORDS = frozenset(
-    """
-    auto break case char const continue default do double else enum extern
-    float for goto if inline int long register restrict return short signed
-    sizeof static struct switch typedef union unsigned void volatile while
-    _Bool _Complex _Imaginary
-    """.split()
+    [
+        "auto",
+        "break",
+        "case",
+        "char",
+        "const",
+        "continue",
+        "default",
+        "do",
+        "double",
+        "else",
+        "enum",
+        "extern",
+        "float",
+        "for",
+        "goto",
+        "if",
+        "inline",
+        "int",
+        "long",
+        "register",
+        "restrict",
+        "return",
+        "short",
+        "signed",
+        "sizeof",
+        "static",
+        "struct",
+        "switch",
+        "typedef",
+        "union",
+        "unsigned",
+        "void",
+        "volatile",
+        "while",
+        "_Bool",
+        "_Complex",
+        "_Imaginary",
+    ]
 )
 
 
@@ -129,9 +162,7 @@ class EnumType(_FixedSize):
             # Generated constants are uppercase, so names must differ by more than case.
             other = names_by_constant.setdefault(name.upper(), name)
             if other != name:
-                raise ValueError(
-                    f"enum {self.name!r}: {other} and {name} give the same C constant"
-                )
+                raise ValueError(f"enum {self.name!r}: {other} and {name} give the same C constant")
             other = names_by_value.setdefault(value, name)
             if other != name:
                 raise ValueError(
@@ -158,9 +189,7 @@ def _has_fixed_size(type_: "BaseType | EnumType | StructType") -> bool:
 
 def _check_array(element: object, length: object, what: str) -> None:
     if not isinstance(element, (BaseType, EnumType, StructType)):
-        raise ValueError(
-            f"array element must be a base type, an enum or a struct, not {element!r}"
-        )
+        raise ValueError(f"array element must be a base type, an enum or a struct, not {element!r}")
     if not isinstance(length, int) or isinstance(length, bool):
         raise ValueError(f"array {what} {length!r} is not an integer")
     if length < 1:

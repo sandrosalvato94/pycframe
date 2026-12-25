@@ -7,6 +7,7 @@ differ, so the total size of a struct is never checked.
 
 import shutil
 import subprocess
+from itertools import pairwise
 
 import pytest
 
@@ -29,9 +30,17 @@ FLAGS = ["-std=c99", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-fsyntax-only
 pytestmark = pytest.mark.skipif(COMPILER is None, reason="no C compiler (gcc or clang) on the PATH")
 
 BASE_TYPES = [
-    types.u8, types.u16, types.u32, types.u64,
-    types.i8, types.i16, types.i32, types.i64,
-    types.f32, types.f64, types.bool8,
+    types.u8,
+    types.u16,
+    types.u32,
+    types.u64,
+    types.i8,
+    types.i16,
+    types.i32,
+    types.i64,
+    types.f32,
+    types.f64,
+    types.bool8,
 ]
 INTEGERS = [t for t in BASE_TYPES if t.kind in (Kind.UNSIGNED, Kind.SIGNED)]
 
@@ -61,7 +70,7 @@ def compile_c(tmp_path):
         (tmp_path / "app_proto.h").write_text(header, encoding="utf-8")
         (tmp_path / "checks.c").write_text(SOURCE + checks + "\n", encoding="utf-8")
         command = [COMPILER, *FLAGS, "checks.c"]
-        return subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+        return subprocess.run(command, check=False, cwd=tmp_path, capture_output=True, text=True)
 
     return compile_
 
@@ -100,7 +109,7 @@ def test_members_keep_the_order_of_the_fields(check_c):
     struct = StructType("msg", [Field(n, t) for n, t in zip(names, kinds)])
     lines = [
         f"CHECK(offsetof(app_msg_t, {a}) < offsetof(app_msg_t, {b}));"
-        for a, b in zip(names, names[1:])
+        for a, b in pairwise(names)
     ]
     check_c([struct], "\n".join(lines))
 

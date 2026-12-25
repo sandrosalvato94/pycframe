@@ -21,7 +21,7 @@ def main() -> int:
 
     # "python -m" avoids the executables in the scripts folder of the environment.
     for arguments in (["pip", "install", "--quiet", "."], ["pytest", *sys.argv[1:]]):
-        result = subprocess.run([sys.executable, "-m", *arguments], cwd=ROOT)
+        result = subprocess.run([sys.executable, "-m", *arguments], check=False, cwd=ROOT)
         if result.returncode != 0:
             return result.returncode
     return 0
