@@ -25,7 +25,7 @@ def main() -> int:
     failed = []
     for name, arguments in checks.items():
         print(f"== {name}", flush=True)
-        if subprocess.run([sys.executable, *arguments], cwd=ROOT).returncode != 0:
+        if subprocess.run([sys.executable, *arguments], check=False, cwd=ROOT).returncode != 0:
             failed.append(name)
 
     print("== summary")

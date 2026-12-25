@@ -27,3 +27,6 @@ branch = true
 
 [tool.ruff]
 line-length = 100
+
+[tool.ruff.lint]
+ignore = ["TRY004"] # an invalid description is always a ValueError (D-057)
