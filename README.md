@@ -204,8 +204,8 @@ if (motor_status_pack(&status, buf, sizeof buf, &length) == PCF_OK) {
 its own is refused by both functions, with `PCF_ERR_BAD_ENUM`. After an error
 nothing has been written.
 
-The folder also contains `motor_proto.c`, `pcf_runtime.h` and `pcf_runtime.c`, to
-be compiled with the firmware. The runtime is the same for all the protocols.
+The folder also contains `motor_proto.c`, to be compiled with the firmware, and
+`pcf_runtime.h`, which is the same for all the protocols.
 
 ### Generated files
 

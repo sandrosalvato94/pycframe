@@ -16,7 +16,7 @@ from pycframe.cgen import generate_header
 from pycframe.types import EnumType, Field, StructType, u8
 
 EXPECTED = Path(__file__).parent / "data" / "pack_unpack"
-FILES = ["motor_proto.c", "motor_proto.h", "pcf_runtime.c", "pcf_runtime.h"]
+FILES = ["motor_proto.c", "motor_proto.h", "pcf_runtime.h"]
 
 # Prints and counts the wrong conditions, so that one run shows all of them.
 CHECK = """\
@@ -79,7 +79,7 @@ def test_complete_files(tmp_path, name):
 @pytest.mark.skipif(COMPILER is None, reason="no C compiler (gcc or clang) on the PATH")
 def test_files_compile(tmp_path):
     motor_protocol().generate(tmp_path, pack_unpack=True)
-    command = [COMPILER, *FLAGS, "-fsyntax-only", "motor_proto.c", "pcf_runtime.c"]
+    command = [COMPILER, *FLAGS, "-fsyntax-only", "motor_proto.c"]
     result = subprocess.run(command, check=False, cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 
@@ -301,7 +301,7 @@ def test_arrays(tmp_path):
 
 def test_every_function_has_one_return(tmp_path):
     motor_protocol().generate(tmp_path, pack_unpack=True)
-    for name in ("motor_proto.c", "pcf_runtime.c"):
+    for name in ("motor_proto.c", "pcf_runtime.h"):
         for function in (tmp_path / name).read_text(encoding="utf-8").split("\n}\n"):
             assert function.count("return") <= 1
 

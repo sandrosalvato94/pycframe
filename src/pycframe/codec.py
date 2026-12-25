@@ -7,12 +7,12 @@ from typing import Literal
 from pycframe.cgen import _INDENT, _enum_constant, _signatures, _size_macros
 from pycframe.types import ArrayType, BaseType, EnumType, Kind, StructType
 
-RUNTIME_FILES = ("pcf_runtime.h", "pcf_runtime.c")
+RUNTIME = "pcf_runtime.h"
 
 
-def read_runtime(name: str) -> str:
-    """Return the text of a file of the runtime, shared by all the protocols."""
-    return (files("pycframe") / "runtime" / name).read_text(encoding="utf-8")
+def read_runtime() -> str:
+    """Return the text of the runtime, shared by all the protocols."""
+    return (files("pycframe") / "runtime" / RUNTIME).read_text(encoding="utf-8")
 
 
 def generate_source(

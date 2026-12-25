@@ -18,7 +18,7 @@ Repository = "https://github.com/sandrosalvato94/pycframe"
 where = ["src"]
 
 [tool.setuptools.package-data]
-pycframe = ["runtime/*.c", "runtime/*.h"]
+pycframe = ["runtime/*.h"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
