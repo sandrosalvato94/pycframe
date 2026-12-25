@@ -79,6 +79,11 @@ YAML (future) ──┘
 | D-047 | 2026-12-23 | `generate_header(protocol, structs)` returns the text of `<protocol>_proto.h`: enum constants and one typedef for each struct, nested structs included. **It can be used without pack/unpack** and does not need the runtime. Pack/unpack declarations will be added to the same file **only on explicit request**; the default output stays without them. A firmware that needs both uses the complete header. The signature is **provisional**: it may change when the model describes the protocol (default endianness, messages, prefix). |
 | D-048 | 2026-12-23 | The generated C is tested in two ways: the text of a complete example is compared with an expected file, and headers are **checked by GCC or Clang at compile time** (`-std=c99 -Wall -Wextra -Wpedantic -Werror -fsyntax-only`). No executable is created, because antivirus programs often stop new unsigned ones. Without a compiler these tests are skipped. The total size of a struct is not checked, because padding depends on the target. |
 | D-062 | 2026-12-25 | `Protocol.generate()` writes the generated files, by default in the folder **`output`**, relative to the current one and created if missing. Nothing is written if the description has errors, an unchanged file is not written again, and line endings are always LF. `generate_header()` still returns the text. |
+| D-067 | 2026-12-25 | The generated pack/unpack functions are tested by **running them**, against bytes written by hand. On the Windows development machine the test program is built and run inside **WSL**, and these tests are skipped without it; in CI it is built and run directly, and a missing compiler is a failure. This extends D-048. |
+| D-068 | 2026-12-25 | Pack/unpack is requested with `Protocol.generate(pack_unpack=True)`, for the messages listed in the protocol. It writes `<protocol>_proto.c` and copies the runtime of D-036 in the same folder. This extends D-047 and D-062. |
+| D-069 | 2026-12-25 | Generated functions and runtime have a **single return**, as MISRA C:2012 advises. After an error nothing is written: neither the buffer, nor the struct, nor the length. This extends D-034. |
+| D-070 | 2026-12-25 | On unpack, every byte of a `bool8` other than 0 is `true`. |
+| D-071 | 2026-12-25 | With pack/unpack, the protocol name `pcf` is reserved for the runtime, and an enum value that gives the same constant as a message size is an error. |
 
 ### API shape (D-031)
 
@@ -149,8 +154,8 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 | `char` and strings | After v1. Semantics to be defined if needed. |
 | Conditional fields / discriminated unions | After v1. |
 | Framing and byte stuffing (SLIP, COBS, DLE) | After v1. |
-| C name conflicts not detected by `generate_header` | Until pack/unpack is designed. Known cases: a protocol named `pcf` with a struct `status` (clashes with `pcf_status_t`); an enum value whose constant equals a message constant of D-037 (`ID`, `MIN_SIZE`, `MAX_SIZE`); a field named like a `stdint.h` macro. |
+| Fields named like a `stdint.h` macro | They are not detected by `generate_header`, and the header does not compile. |
 
 ## 7. Open
 
-- How to test the generated pack/unpack functions (round trip).
+None.

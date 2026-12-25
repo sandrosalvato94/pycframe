@@ -5,8 +5,8 @@ protocol. You describe enums, structs, arrays and bitfields once, in Python, and
 get a C99 header with the matching types and constants.
 
 > **Status:** early development, no release yet. PyCFrame generates the header
-> with the data types; it does not generate functions to pack and unpack the
-> messages. The API may change.
+> with the data types. Functions to pack and unpack the messages are generated
+> only for messages made of base types. The API may change.
 
 ## Why use it
 
@@ -15,8 +15,8 @@ get a C99 header with the matching types and constants.
 - **Mistakes are found early.** An enum value that does not fit its type, a
   bitfield that does not fill its base type, or an array longer than its count
   field can express is reported as an error, before any C code exists.
-- **Suited to embedded targets.** The header depends only on `stdint.h` and
-  `stdbool.h`. It uses fixed-width integers, and neither C enums nor C
+- **Suited to embedded targets.** The header with the types depends only on
+  `stdint.h` and `stdbool.h`. It uses fixed-width integers, and neither C enums nor C
   bitfields, whose layout depends on the compiler.
 
 ## Quick start
@@ -167,8 +167,43 @@ Protocol("motor", [report], endian="big").generate()
 ```
 
 In an array the order applies to each element, and to the field with its length.
-The byte order belongs to the message on the wire: it does not change the
-generated header.
+The byte order belongs to the message on the wire: it changes the functions that
+pack and unpack the message, not its type in C.
+
+### Pack and unpack
+
+With `pack_unpack=True`, PyCFrame also generates the functions that turn each
+message into bytes and back:
+
+```python
+from pycframe import Packet, Protocol
+
+status = Packet("status")
+status.u32("rpm")
+status.bool8("ready")
+
+Protocol("motor", [status]).generate(pack_unpack=True)
+```
+
+For now the messages can contain only base types: arrays, enums, bitfields and
+nested packets are an error. In C:
+
+```c
+motor_status_t status = { 1500u, true };
+uint8_t buf[MOTOR_STATUS_MAX_SIZE];
+size_t length;
+
+if (motor_status_pack(&status, buf, sizeof buf, &length) == PCF_OK) {
+    /* send length bytes of buf */
+}
+```
+
+`motor_status_unpack(&status, buf, length, &consumed)` does the opposite. In a
+`bool8` every byte other than 0 is `true`. After an error, such as
+`PCF_ERR_BUF_TOO_SMALL`, nothing has been written.
+
+The folder also contains `motor_proto.c`, `pcf_runtime.h` and `pcf_runtime.c`, to
+be compiled with the firmware. The runtime is the same for all the protocols.
 
 ### Generated files
 
@@ -200,8 +235,8 @@ py -3.13 -m venv .venv
 `run_tests.py` installs the package and runs the tests against the installed
 copy, so it needs an internet connection to download the build tools. Its
 arguments are passed on to pytest. The tests that check the generated C need GCC
-or Clang on the `PATH` and are skipped without them. Every run shows the line and
-branch coverage.
+or Clang on the `PATH`, and those that run it on Windows need WSL with GCC: without
+them they are skipped. Every run shows the line and branch coverage.
 
 Before a merge, run all the checks:
 
