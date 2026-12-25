@@ -134,11 +134,11 @@ def _signatures(protocol: str, message: StructType) -> tuple[str, str]:
     prefix = f"{protocol}_{message.name}".lower()
     pack = f"pcf_status_t {prefix}_pack("
     unpack = f"pcf_status_t {prefix}_unpack("
+    pack_buffer = "uint8_t *buf, size_t buf_len, size_t *out_len)"
+    unpack_buffer = "const uint8_t *buf, size_t buf_len, size_t *consumed)"
     return (
-        f"{pack}const {c_type} *msg,\n{' ' * len(pack)}"
-        "uint8_t *buf, size_t buf_len, size_t *out_len)",
-        f"{unpack}{c_type} *msg,\n{' ' * len(unpack)}"
-        "const uint8_t *buf, size_t buf_len, size_t *consumed)",
+        f"{pack}const {c_type} *msg,\n{' ' * len(pack)}{pack_buffer}",
+        f"{unpack}{c_type} *msg,\n{' ' * len(unpack)}{unpack_buffer}",
     )
 
 
