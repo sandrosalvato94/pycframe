@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Literal
 
-from pycframe import cgen, types
+from pycframe import cgen, codec, types
 from pycframe.types import (
     ArrayType,
     BaseType,
@@ -606,19 +606,35 @@ class Protocol:
         self.endian = endian
         self._structs = list(structs.values())
 
-    def generate(self, folder: str | Path = "output") -> None:
+    def generate(self, folder: str | Path = "output", *, pack_unpack: bool = False) -> None:
         """Write ``<name>_proto.h`` in ``folder``, which is created if missing.
+
+        With ``pack_unpack=True`` the header also declares the functions that pack
+        and unpack the messages. They are written in ``<name>_proto.c``, together
+        with the runtime they need.
 
         A file that already has the same content is not written again, so that it
         does not cause a new compilation.
         """
-        content = self.generate_header().encode("utf-8")  # bytes keep LF on every system
-        path = Path(folder) / f"{self.name}_proto.h".lower()
-        if path.is_file() and path.read_bytes() == content:
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
+        if not isinstance(pack_unpack, bool):
+            raise ValueError(f"pack_unpack must be True or False, not {pack_unpack!r}")
+        # All the texts are ready before the first file is written.
+        base = f"{self.name}_proto".lower()
+        if pack_unpack:
+            source = codec.generate_source(self.name, self._structs, self.endian)
+            header = cgen.generate_header(self.name, self._structs, self._structs)
+            texts = {f"{base}.h": header, f"{base}.c": source}
+            texts.update({name: codec.read_runtime(name) for name in codec.RUNTIME_FILES})
+        else:
+            texts = {f"{base}.h": self.generate_header()}
+
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, text in texts.items():
+            path, content = folder / name, text.encode("utf-8")  # bytes keep LF on every system
+            if not path.is_file() or path.read_bytes() != content:
+                path.write_bytes(content)
 
     def generate_header(self) -> str:
-        """Return the text of ``<name>_proto.h``, with the types of all the packets."""
+        """Return the text of ``<name>_proto.h`` without pack/unpack functions."""
         return cgen.generate_header(self.name, self._structs)

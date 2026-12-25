@@ -1,0 +1,245 @@
+"""Tests of the generated pack/unpack functions.
+
+The bytes on the wire are written by hand: reading back what was just written would
+not find an error made in the same way by both functions.
+"""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+from run_c import FLAGS, run_c
+from test_cgen_compiled import COMPILER
+
+from pycframe import Enum, Packet, Protocol
+from pycframe.cgen import generate_header
+from pycframe.types import EnumType, Field, StructType, u8
+
+EXPECTED = Path(__file__).parent / "data" / "pack_unpack"
+FILES = ["motor_proto.c", "motor_proto.h", "pcf_runtime.c", "pcf_runtime.h"]
+
+# Prints and counts the wrong conditions, so that one run shows all of them.
+CHECK = """\
+#include <stdio.h>
+#include <string.h>
+
+static int failures = 0;
+
+#define CHECK(condition) \\
+    do { \\
+        if (!(condition)) { \\
+            failures++; \\
+            printf("line %d: %s\\n", __LINE__, #condition); \\
+        } \\
+    } while (0)
+
+"""
+
+
+def motor_protocol():
+    status = Packet("status")
+    status.u32("rpm")
+    status.u16("legacy_id", endian="big")
+    status.bool8("ready")
+    status.i8("offset")
+    status.i16("torque")
+    status.f32("voltage")
+    status.f64("energy", endian="big")
+    status.u8("code")
+    return Protocol("motor", [status])
+
+
+def write_main(folder, includes, body):
+    text = f"{includes}\n{CHECK}int main(void)\n{{\n{body}\n    return failures;\n}}\n"
+    (folder / "main.c").write_text(text, encoding="utf-8")
+
+
+def c_bytes(text):
+    return ", ".join(f"0x{byte:02X}u" for byte in bytes.fromhex(text))
+
+
+@pytest.mark.parametrize("name", ["motor_proto.h", "motor_proto.c"])
+def test_complete_files(tmp_path, name):
+    motor_protocol().generate(tmp_path, pack_unpack=True)
+    assert sorted(path.name for path in tmp_path.iterdir()) == FILES
+    assert (tmp_path / name).read_bytes() == (EXPECTED / name).read_bytes()
+
+
+@pytest.mark.skipif(COMPILER is None, reason="no C compiler (gcc or clang) on the PATH")
+def test_files_compile(tmp_path):
+    motor_protocol().generate(tmp_path, pack_unpack=True)
+    command = [COMPILER, *FLAGS, "-fsyntax-only", "motor_proto.c", "pcf_runtime.c"]
+    result = subprocess.run(command, check=False, cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_run_c_finds_failures(tmp_path):
+    # Proves that CHECK and run_c, used by the other tests, detect errors.
+    write_main(tmp_path, "", "    CHECK(1 + 1 == 2);\n    CHECK(1 + 1 == 3);")
+    with pytest.raises(AssertionError, match=r"1 \+ 1 == 3") as error:
+        run_c(tmp_path)
+    assert "1 + 1 == 2" not in str(error.value)
+
+
+# Type, value in C and its bytes from the most significant one.
+VALUES = [
+    ("u8", "0xA5u", "A5"),
+    ("i8", "-2", "FE"),
+    ("bool8", "true", "01"),
+    ("u16", "0x0102u", "01 02"),
+    ("i16", "-292", "FE DC"),
+    ("u32", "0x01020384u", "01 02 03 84"),
+    ("i32", "-19088744", "FE DC BA 98"),
+    ("f32", "-118.625f", "C2 ED 40 00"),
+    ("u64", "UINT64_C(0x0102030405060788)", "01 02 03 04 05 06 07 88"),
+    ("i64", "-INT64_C(81985529216486896)", "FE DC BA 98 76 54 32 10"),
+    ("f64", "-118.625", "C0 5D A8 00 00 00 00 00"),
+]
+
+
+@pytest.mark.parametrize("endian", ["little", "big"])
+def test_bytes_of_every_type(tmp_path, endian):
+    # Each type with the byte order of the protocol, and with both explicit ones.
+    packet = Packet("msg")
+    wire, fields = [], []
+    for order in (None, "little", "big"):
+        for type_, value, big in VALUES:
+            name = f"{type_}_{order}"
+            one_byte = len(bytes.fromhex(big)) == 1
+            getattr(packet, type_)(name, **({} if one_byte else {"endian": order}))
+            wire += big.split() if (order or endian) == "big" else reversed(big.split())
+            fields.append((name, value))
+    size = len(wire)
+    Protocol("app", [packet], endian=endian).generate(tmp_path, pack_unpack=True)
+    lines = [
+        f"static const uint8_t wire[{size}] = {{{c_bytes(''.join(wire))}}};",
+        "app_msg_t in, out;",
+        f"uint8_t buf[{size + 1}];",
+        "size_t length = 0u;",
+        "memset(buf, 0xEE, sizeof buf);",
+        "memset(&out, 0, sizeof out);",
+        *(f"in.{name} = {value};" for name, value in fields),
+        f"CHECK(APP_MSG_MIN_SIZE == {size}u);",
+        f"CHECK(APP_MSG_MAX_SIZE == {size}u);",
+        "CHECK(app_msg_pack(&in, buf, sizeof buf, &length) == PCF_OK);",
+        f"CHECK(length == {size}u);",
+        *(f"CHECK(buf[{i}] == wire[{i}]);" for i in range(size)),
+        f"CHECK(buf[{size}] == 0xEEu);",
+        "length = 0u;",
+        "CHECK(app_msg_unpack(&out, wire, sizeof wire, &length) == PCF_OK);",
+        f"CHECK(length == {size}u);",
+        *(f"CHECK(out.{name} == {value});" for name, value in fields),
+    ]
+    write_main(tmp_path, '#include "app_proto.h"', "\n".join(f"    {line}" for line in lines))
+    run_c(tmp_path)
+
+
+def test_errors_and_limits(tmp_path):
+    motor_protocol().generate(tmp_path, pack_unpack=True)
+    wire = c_bytes("78563412 ABCD 01 FE DCFE 0040EDC2 C05DA80000000000 A5")
+    body = f"""\
+    static const uint8_t wire[23] = {{{wire}}};
+    const motor_status_t in = {{0x12345678u, 0xABCDu, true, -2, -292, -118.625f, -118.625, 0xA5u}};
+    motor_status_t out;
+    uint8_t buf[23];
+    size_t length = 99u;
+
+    /* The exact size is enough. */
+    CHECK(motor_status_pack(&in, buf, 23u, &length) == PCF_OK);
+    CHECK(length == 23u);
+    CHECK(memcmp(buf, wire, 23u) == 0);
+
+    /* Every byte other than 0 is true. */
+    buf[6] = 0x80u;
+    CHECK(motor_status_unpack(&out, buf, 23u, &length) == PCF_OK);
+    CHECK(out.ready);
+    buf[6] = 0u;
+    CHECK(motor_status_unpack(&out, buf, 23u, &length) == PCF_OK);
+    CHECK(!out.ready);
+
+    /* After an error nothing is written. */
+    length = 99u;
+    memset(buf, 0xEE, sizeof buf);
+    CHECK(motor_status_pack(&in, buf, 22u, &length) == PCF_ERR_BUF_TOO_SMALL);
+    CHECK(motor_status_pack(&in, buf, 0u, &length) == PCF_ERR_BUF_TOO_SMALL);
+    CHECK(buf[0] == 0xEEu);
+    out.rpm = 5u;
+    CHECK(motor_status_unpack(&out, wire, 22u, &length) == PCF_ERR_BUF_TOO_SMALL);
+    CHECK(out.rpm == 5u);
+    CHECK(length == 99u);
+
+    CHECK(motor_status_pack(NULL, buf, 23u, &length) == PCF_ERR_NULL_PTR);
+    CHECK(motor_status_pack(&in, NULL, 23u, &length) == PCF_ERR_NULL_PTR);
+    CHECK(motor_status_pack(&in, buf, 23u, NULL) == PCF_ERR_NULL_PTR);
+    CHECK(motor_status_unpack(NULL, wire, 23u, &length) == PCF_ERR_NULL_PTR);
+    CHECK(motor_status_unpack(&out, NULL, 23u, &length) == PCF_ERR_NULL_PTR);
+    CHECK(motor_status_unpack(&out, wire, 23u, NULL) == PCF_ERR_NULL_PTR);
+"""
+    write_main(tmp_path, '#include "motor_proto.h"', body)
+    run_c(tmp_path)
+
+
+def test_every_function_has_one_return(tmp_path):
+    motor_protocol().generate(tmp_path, pack_unpack=True)
+    for name in ("motor_proto.c", "pcf_runtime.c"):
+        for function in (tmp_path / name).read_text(encoding="utf-8").split("\n}\n"):
+            assert function.count("return") <= 1
+
+
+def test_only_the_header_by_default(tmp_path):
+    protocol = motor_protocol()
+    protocol.generate(tmp_path)
+    assert [path.name for path in tmp_path.iterdir()] == ["motor_proto.h"]
+    header = (tmp_path / "motor_proto.h").read_text(encoding="utf-8")
+    assert header == protocol.generate_header()
+    assert "pcf_" not in header
+
+
+@pytest.mark.parametrize(
+    "add",
+    [
+        lambda p: p.array_u8("a", 2),
+        lambda p: p.array_u8("a", 2, var_length=True),
+        lambda p: p.enum_u8("a", Enum("mode", {"IDLE": 0})),
+        lambda p: p.bitfield_u8("a").reserved(8),
+        lambda p: p.struct("a", new_item()),
+    ],
+)
+def test_other_types_are_not_supported_yet(tmp_path, add):
+    packet = Packet("msg")
+    packet.u8("first")
+    add(packet)
+    with pytest.raises(ValueError, match="message 'msg', field 'a.*only the base types for now"):
+        Protocol("app", [packet]).generate(tmp_path / "output", pack_unpack=True)
+    assert not (tmp_path / "output").exists()
+
+
+def new_item():
+    item = Packet("item")
+    item.u8("x")
+    return item
+
+
+def test_wrong_pack_unpack(tmp_path):
+    with pytest.raises(ValueError, match="pack_unpack must be True or False, not 1"):
+        motor_protocol().generate(tmp_path, pack_unpack=1)
+
+
+@pytest.mark.parametrize(
+    ("protocol", "field", "message"),
+    [
+        ("PCF", Field("a", u8), "protocol name 'PCF' is reserved for the runtime"),
+        ("app", Field("NULL", u8), "member name 'NULL' is a C macro"),
+        (
+            "app",
+            Field("a", EnumType("status", u8, {"MIN_SIZE": 0})),
+            "the minimum size of message 'status' and MIN_SIZE of enum 'status' "
+            "give the same C constant APP_STATUS_MIN_SIZE",
+        ),
+    ],
+)
+def test_names_that_clash_only_with_pack_unpack(protocol, field, message):
+    struct = StructType("status", [field])
+    assert generate_header(protocol, [struct])
+    with pytest.raises(ValueError, match=message):
+        generate_header(protocol, [struct], [struct])

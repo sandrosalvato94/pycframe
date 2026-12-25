@@ -17,6 +17,9 @@ Repository = "https://github.com/sandrosalvato94/pycframe"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+pycframe = ["runtime/*.c", "runtime/*.h"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--cov", "--cov-report=term-missing"]
