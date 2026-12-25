@@ -32,6 +32,13 @@ typedef struct {
     uint8_t previous;
 } motor_command_t;
 
+typedef struct {
+    uint32_t time;
+    int16_t samples[4];
+    uint8_t directions[3];
+    uint8_t code;
+} motor_history_t;
+
 #define MOTOR_STATUS_MIN_SIZE (23u)
 #define MOTOR_STATUS_MAX_SIZE (23u)
 
@@ -46,6 +53,14 @@ pcf_status_t motor_status_unpack(motor_status_t *msg,
 pcf_status_t motor_command_pack(const motor_command_t *msg,
                                 uint8_t *buf, size_t buf_len, size_t *out_len);
 pcf_status_t motor_command_unpack(motor_command_t *msg,
+                                  const uint8_t *buf, size_t buf_len, size_t *consumed);
+
+#define MOTOR_HISTORY_MIN_SIZE (16u)
+#define MOTOR_HISTORY_MAX_SIZE (16u)
+
+pcf_status_t motor_history_pack(const motor_history_t *msg,
+                                uint8_t *buf, size_t buf_len, size_t *out_len);
+pcf_status_t motor_history_unpack(motor_history_t *msg,
                                   const uint8_t *buf, size_t buf_len, size_t *consumed);
 
 #endif /* MOTOR_PROTO_H */

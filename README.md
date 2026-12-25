@@ -6,7 +6,8 @@ get a C99 header with the matching types and constants.
 
 > **Status:** early development, no release yet. PyCFrame generates the header
 > with the data types. Functions to pack and unpack the messages are generated
-> only for messages made of base types and enums. The API may change.
+> only for messages made of base types, enums and their arrays of fixed length.
+> The API may change.
 
 ## Why use it
 
@@ -185,8 +186,8 @@ status.bool8("ready")
 Protocol("motor", [status]).generate(pack_unpack=True)
 ```
 
-For now the messages can contain only base types and enums: arrays, bitfields and
-nested packets are an error. In C:
+For now the messages can contain only base types, enums and their arrays of fixed
+length: variable-length arrays, bitfields and nested packets are an error. In C:
 
 ```c
 motor_status_t status = { 1500u, true };
