@@ -86,6 +86,27 @@ right before the array.
 A packet is complete when it becomes part of a `Protocol`: fields cannot be added
 to it any more.
 
+### Enums
+
+An `Enum` is defined once and used by any number of fields, with one method for
+each integer type:
+
+```python
+from pycframe import Enum, Packet, Protocol
+
+direction = Enum("direction", {"FORWARD": 0, "REVERSE": 1})
+
+command = Packet("command")
+command.enum_u8("left", direction)
+command.enum_u8("right", direction)
+command.array_enum_u8("history", direction, 10, var_length=True)
+
+Protocol("motor", [command]).generate()
+```
+
+The fields are stored as integers (`uint8_t`), with one constant per value, such
+as `MOTOR_DIRECTION_FORWARD`. An enum has the same size in the whole protocol.
+
 ### Generated files
 
 `generate()` writes in the folder `output`, inside the current one, and creates it
@@ -93,20 +114,19 @@ if missing. Another folder can be given: `motor.generate("src/generated")`. A fi
 that has not changed is not written again, so `make` does not compile it for
 nothing. `generate_header()` returns the text without writing it.
 
-### Enums, bitfields and nested structs
+### Bitfields and nested structs
 
 `Packet` does not cover them yet. They can be described with the types of the
 internal model, which is what `Packet` fills:
 
 ```python
 from pycframe.cgen import generate_header
-from pycframe.types import ArrayType, BitfieldType, Bits, EnumType, Field, StructType, i16, u8
+from pycframe.types import ArrayType, BitfieldType, Bits, Field, StructType, i16, u8
 
 reading = StructType("reading", [Field("channel", u8), Field("value", i16)])
 report = StructType(
     "report",
     [
-        Field("direction", EnumType("direction", u8, {"FORWARD": 0, "REVERSE": 1})),
         Field("flags", BitfieldType(u8, [Bits("ready", 1), Bits("mode", 3), Bits.reserved(4)])),
         Field("readings", ArrayType(reading, 2)),
     ],
@@ -114,8 +134,8 @@ report = StructType(
 header = generate_header("motor", [report])
 ```
 
-An enum is stored as its integer type, with one constant per value. A bitfield
-becomes a sub-struct with one member per group; reserved bits have no member.
+A bitfield becomes a sub-struct with one member per group; reserved bits have no
+member.
 
 ### Names
 

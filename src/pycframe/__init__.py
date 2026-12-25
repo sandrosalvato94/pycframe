@@ -2,8 +2,8 @@
 
 from importlib.metadata import version
 
-from pycframe.packet import Packet, Protocol
+from pycframe.packet import Enum, Packet, Protocol
 
-__all__ = ["Packet", "Protocol", "__version__"]
+__all__ = ["Enum", "Packet", "Protocol", "__version__"]
 
 __version__ = version("pycframe")

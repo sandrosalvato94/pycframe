@@ -6,18 +6,24 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define MOTOR_DIRECTION_FORWARD ((uint8_t)0u)
+#define MOTOR_DIRECTION_REVERSE ((uint8_t)1u)
+
 typedef struct {
     uint32_t rpm;
     bool ready;
     int16_t samples[4];
     uint8_t data_length;
     uint8_t data[16];
+    uint8_t direction;
 } motor_status_t;
 
 typedef struct {
     float speed;
     uint16_t log_length;
     uint32_t log[256];
+    uint8_t past_length;
+    uint8_t past[8];
 } motor_history_t;
 
 #endif /* MOTOR_PROTO_H */
