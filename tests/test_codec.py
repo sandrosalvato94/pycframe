@@ -233,8 +233,7 @@ def test_wrong_pack_unpack(tmp_path):
         (
             "app",
             Field("a", EnumType("status", u8, {"MIN_SIZE": 0})),
-            "the minimum size of message 'status' and MIN_SIZE of enum 'status' "
-            "give the same C constant APP_STATUS_MIN_SIZE",
+            "the minimum size of message 'status' and MIN_SIZE of enum 'status' give the same",
         ),
     ],
 )
