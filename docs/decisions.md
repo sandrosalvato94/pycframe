@@ -126,6 +126,7 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 | D-043 | 2026-12-12 | Build backend: **setuptools**. |
 | D-044 | 2026-12-13 | Test framework: **pytest** (development dependency only). |
 | D-045 | 2026-12-23 | The version number is written by hand **only in `pyproject.toml`**. `pycframe.__version__` reads it at runtime with `importlib.metadata`, so the package must be reinstalled after a version change. |
+| D-052 | 2026-12-25 | Development dependencies are listed in `requirements-dev.txt` with exact versions, not in `pyproject.toml`. This extends D-041 and D-044. |
 
 ## 6. Deferred
 
