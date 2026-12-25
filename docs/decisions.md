@@ -84,6 +84,7 @@ YAML (future) ──┘
 | D-069 | 2026-12-25 | Generated functions and runtime have a **single return**, as MISRA C:2012 advises. After an error nothing is written: neither the buffer, nor the struct, nor the length. This extends D-034. |
 | D-070 | 2026-12-25 | On unpack, every byte of a `bool8` other than 0 is `true`. |
 | D-071 | 2026-12-25 | With pack/unpack, the protocol name `pcf` is reserved for the runtime, and an enum value that gives the same constant as a message size is an error. |
+| D-072 | 2026-12-25 | The value of an enum is checked **by both pack and unpack**, before anything is written: an unexpected value gives `PCF_ERR_BAD_ENUM` for the whole message. A device that adds a value needs the others to be updated. |
 
 ### API shape (D-031)
 

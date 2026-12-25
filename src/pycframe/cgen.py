@@ -50,7 +50,7 @@ def generate_header(
     for enum in enums:
         lines = []
         for name, value in enum.values.items():
-            macro = f"{protocol}_{enum.name}_{name}".upper()
+            macro = _enum_constant(protocol, enum, name)
             owner = f"{name} of enum {enum.name!r}"
             if macro in macros:
                 raise ValueError(f"{macros[macro]} and {owner} give the same C constant {macro}")
@@ -117,6 +117,10 @@ def _literal(value: int, base: BaseType) -> str:
     if base.size == 8:
         return f"-INT64_C({-value})" if value < 0 else f"INT64_C({value})"
     return str(value)
+
+
+def _enum_constant(protocol: str, enum: EnumType, name: str) -> str:
+    return f"{protocol}_{enum.name}_{name}".upper()
 
 
 def _type_name(protocol: str, struct: StructType) -> str:

@@ -6,7 +6,7 @@ get a C99 header with the matching types and constants.
 
 > **Status:** early development, no release yet. PyCFrame generates the header
 > with the data types. Functions to pack and unpack the messages are generated
-> only for messages made of base types. The API may change.
+> only for messages made of base types and enums. The API may change.
 
 ## Why use it
 
@@ -185,7 +185,7 @@ status.bool8("ready")
 Protocol("motor", [status]).generate(pack_unpack=True)
 ```
 
-For now the messages can contain only base types: arrays, enums, bitfields and
+For now the messages can contain only base types and enums: arrays, bitfields and
 nested packets are an error. In C:
 
 ```c
@@ -199,8 +199,9 @@ if (motor_status_pack(&status, buf, sizeof buf, &length) == PCF_OK) {
 ```
 
 `motor_status_unpack(&status, buf, length, &consumed)` does the opposite. In a
-`bool8` every byte other than 0 is `true`. After an error, such as
-`PCF_ERR_BUF_TOO_SMALL`, nothing has been written.
+`bool8` every byte other than 0 is `true`. An enum with a value that is not one of
+its own is refused by both functions, with `PCF_ERR_BAD_ENUM`. After an error
+nothing has been written.
 
 The folder also contains `motor_proto.c`, `pcf_runtime.h` and `pcf_runtime.c`, to
 be compiled with the firmware. The runtime is the same for all the protocols.
