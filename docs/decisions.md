@@ -4,31 +4,39 @@ This document records the design decisions taken for PyCFrame, a Python tool
 that generates C modules to pack and unpack application-level serial protocol
 messages from a single message-format description.
 
-Each entry states what was decided. Decisions still open are listed at the end.
+Each entry states what was decided, and holds until a later one explicitly
+replaces it. Deferred topics and open decisions are listed at the end. The
+working rules of the project are in [workflow.md](workflow.md).
+
+IDs are numbered in chronological order from `D-049` on. Earlier IDs were
+assigned in blocks by topic and are kept as they are (see `D-050`).
 
 ## 1. Project and repository
 
-| ID | Decision | Date |
-|----|----------|------|
-| D-001 | Project name: **PyCFrame**. Repository and package name: `pycframe`. | 2026-12-12 |
-| D-002 | Public repository on GitHub, MIT license. | 2026-12-12 |
-| D-003 | Branching model: **GitFlow** (`main`, `develop`, `feature/*`, `release/*`, `hotfix/*`). `develop` is the default branch on GitHub. | 2026-12-12 |
+| ID | Date | Decision |
+|----|------|----------|
+| D-001 | 2026-12-12 | Project name: **PyCFrame**. Repository and package name: `pycframe`. |
+| D-002 | 2026-12-12 | Public repository on GitHub, MIT license. |
+| D-003 | 2026-12-12 | Branching model: **GitFlow** (`main`, `develop`, `feature/*`, `release/*`, `hotfix/*`). `develop` is the default branch on GitHub. |
+| D-049 | 2026-12-25 | The working rules are in `docs/workflow.md` and apply from this date. The history already published is not rewritten. |
+| D-050 | 2026-12-25 | Existing IDs are kept, so that references to them stay valid. Numbering is single and chronological from `D-049` on. |
+| D-051 | 2026-12-25 | Line endings are **LF everywhere**, enforced by `.gitattributes` (`* text=auto eol=lf`). |
 
 ## 2. Message description
 
-| ID | Decision | Date |
-|----|----------|------|
-| D-010 | Messages are described as **Python classes** (first front-end). The detailed class design is still open. | 2026-12-12 |
-| D-011 | A **YAML** front-end is kept possible for the future. The C generator must not depend on the Python classes directly: front-ends fill a neutral internal model, and the C back-end reads only that model. | 2026-12-12 |
-| D-012 | Base types of the internal model are named `u8`..`u64`, `i8`..`i64`, `f32`, `f64` and `bool8` (one byte on the wire). They are immutable and carry no endianness. | 2026-12-13 |
-| D-013 | An enum always declares its integer base type, which fixes its size on the wire. Values must fit the base type and be unique; names must be valid C identifiers and differ by more than case. | 2026-12-13 |
-| D-014 | Fixed-size arrays have one dimension and at least one element. Elements are base types, enums or structs (see D-025). | 2026-12-13 |
-| D-015 | Variable-length arrays follow the same element rules. Their length comes from another field, expressed **in elements (default) or in bytes**; the declared maximum is always in elements. Only valid elements are on the wire, while the C struct reserves room for the maximum. | 2026-12-13 |
-| D-016 | A bitfield is a list of bit groups inside an unsigned base type (`u8`..`u64`), which they must fill exactly; unused bits are declared as reserved. The first group starts from bit 0 (`"lsb"`, default) or from the most significant bit (`"msb"`). Reserved bits are written as 0, or as a declared value, and ignored on unpack. | 2026-12-13 |
-| D-017 | One struct type covers messages, nested structs and shared headers. **Being a message is a role given by the protocol**, which lists its messages. IDs and CRCs will be fields, not attributes of the struct. | 2026-12-23 |
-| D-018 | Endianness has two levels: an explicit default on the **protocol** and an optional override on the **field**. In an array the override applies to each element. It is an error on structs, arrays of structs and one-byte values. | 2026-12-23 |
-| D-019 | The length of a variable-length array comes from an **earlier field of the same struct**. That field is a plain unsigned integer able to hold the declared maximum; bit groups cannot be used in v1. | 2026-12-23 |
-| D-025 | Array elements can be **any struct**, including structs with a variable size. In that case the length must be in elements, not in bytes. | 2026-12-23 |
+| ID | Date | Decision |
+|----|------|----------|
+| D-010 | 2026-12-12 | Messages are described as **Python classes** (first front-end). The detailed class design is still open. |
+| D-011 | 2026-12-12 | A **YAML** front-end is kept possible for the future. The C generator must not depend on the Python classes directly: front-ends fill a neutral internal model, and the C back-end reads only that model. |
+| D-012 | 2026-12-13 | Base types of the internal model are named `u8`..`u64`, `i8`..`i64`, `f32`, `f64` and `bool8` (one byte on the wire). They are immutable and carry no endianness. |
+| D-013 | 2026-12-13 | An enum always declares its integer base type, which fixes its size on the wire. Values must fit the base type and be unique; names must be valid C identifiers and differ by more than case. |
+| D-014 | 2026-12-13 | Fixed-size arrays have one dimension and at least one element. Elements are base types, enums or structs (see D-025). |
+| D-015 | 2026-12-13 | Variable-length arrays follow the same element rules. Their length comes from another field, expressed **in elements (default) or in bytes**; the declared maximum is always in elements. Only valid elements are on the wire, while the C struct reserves room for the maximum. |
+| D-016 | 2026-12-13 | A bitfield is a list of bit groups inside an unsigned base type (`u8`..`u64`), which they must fill exactly; unused bits are declared as reserved. The first group starts from bit 0 (`"lsb"`, default) or from the most significant bit (`"msb"`). Reserved bits are written as 0, or as a declared value, and ignored on unpack. |
+| D-017 | 2026-12-23 | One struct type covers messages, nested structs and shared headers. **Being a message is a role given by the protocol**, which lists its messages. IDs and CRCs will be fields, not attributes of the struct. |
+| D-018 | 2026-12-23 | Endianness has two levels: an explicit default on the **protocol** and an optional override on the **field**. In an array the override applies to each element. It is an error on structs, arrays of structs and one-byte values. |
+| D-019 | 2026-12-23 | The length of a variable-length array comes from an **earlier field of the same struct**. That field is a plain unsigned integer able to hold the declared maximum; bit groups cannot be used in v1. |
+| D-025 | 2026-12-23 | Array elements can be **any struct**, including structs with a variable size. In that case the length must be in elements, not in bytes. |
 
 ```
 Python classes ─┐
@@ -38,37 +46,31 @@ YAML (future) ──┘
 
 ## 3. Scope of v1
 
-| ID | Area | Included in v1 | Date |
-|----|------|----------------|------|
-| D-020 | Types | Integers `u8`..`u64` / `i8`..`i64`, `float32` / `float64`, enums, bool | 2026-12-12 |
-| D-021 | Structures | Fixed-size arrays; variable-length arrays (length taken from another field, with a declared maximum); nested structs and shared headers | 2026-12-12 |
-| D-022 | Encoding | Endianness (default with per-field override); bitfields (including fields that cross byte boundaries, configurable bit order); constants and magic values (written on pack, checked on unpack); padding and reserved fields | 2026-12-12 |
-| D-023 | Message level | CRC / checksum; dispatch by message ID; physical scaling (`raw × factor + offset`) | 2026-12-12 |
-| D-024 | Scaling | The C struct holds the **raw** integer value. The generator emits `_to_phys()` / `_from_phys()` conversion functions, so no FPU is needed for pack/unpack. | 2026-12-12 |
-
-Deferred after v1:
-
-- `char` and strings (semantics to be defined if needed)
-- Conditional fields / discriminated unions
-- Framing and byte stuffing (SLIP, COBS, DLE)
+| ID | Date | Decision |
+|----|------|----------|
+| D-020 | 2026-12-12 | **Types**: Integers `u8`..`u64` / `i8`..`i64`, `float32` / `float64`, enums, bool |
+| D-021 | 2026-12-12 | **Structures**: Fixed-size arrays; variable-length arrays (length taken from another field, with a declared maximum); nested structs and shared headers |
+| D-022 | 2026-12-12 | **Encoding**: Endianness (default with per-field override); bitfields (including fields that cross byte boundaries, configurable bit order); constants and magic values (written on pack, checked on unpack); padding and reserved fields |
+| D-023 | 2026-12-12 | **Message level**: CRC / checksum; dispatch by message ID; physical scaling (`raw × factor + offset`) |
+| D-024 | 2026-12-12 | **Scaling**: The C struct holds the **raw** integer value. The generator emits `_to_phys()` / `_from_phys()` conversion functions, so no FPU is needed for pack/unpack. |
 
 ## 4. Generated C code
 
-| ID | Decision | Date |
-|----|----------|------|
-| D-030 | Language standard: **C99** (`stdint.h`, `stdbool.h`). | 2026-12-12 |
-| D-031 | API: functions return a `pcf_status_t`; lengths are returned through an output parameter. Each message also gets `*_MIN_SIZE` and `*_MAX_SIZE` constants for static buffer sizing. | 2026-12-12 |
-| D-032 | Status codes (see below). `PCF_ERR_BAD_LEN` added on 2026-12-13. | 2026-12-12 |
-| D-033 | Embedded constraints: no dynamic allocation (`malloc` / `free`); no `memcpy` of structs onto the buffer (every field is serialized byte by byte, independent of CPU padding and endianness); no recursion; no mutable global state (reentrant code). | 2026-12-12 |
-| D-034 | Coding rules: **inspired by MISRA C:2012**. The main rules are followed; compliance is not guaranteed and not checked automatically. | 2026-12-12 |
-| D-035 | File layout: one `.h` / `.c` pair **per protocol**, holding all its messages (e.g. `telemetry_proto.h` / `telemetry_proto.c`). | 2026-12-12 |
-| D-036 | A separate, hand-written runtime `pcf_runtime.h` / `pcf_runtime.c` (status codes, CRC routines, endianness helpers), written once and shared by all protocols. It is not regenerated. | 2026-12-12 |
-| D-037 | Naming scheme (see below). | 2026-12-12 |
-| D-038 | Enum fields are stored in the C struct as the **fixed-width integer** of their base type (e.g. `uint8_t`), with one constant per value. No C `enum` is used for them, because its size depends on the compiler. | 2026-12-13 |
-| D-039 | Bit groups are stored in the C struct as **separate members**: `bool` for one bit, otherwise the smallest unsigned integer that fits. Pack and unpack use shifts and masks. C bitfields are not used, because their layout depends on the compiler. | 2026-12-13 |
-| D-046 | The bit groups of a bitfield field are members of a **sub-struct named after the field** (`msg.flags.ready`), so different fields can use the same group names. A field with only reserved bits has no member. | 2026-12-23 |
-| D-047 | `generate_header(protocol, structs)` returns the text of `<protocol>_proto.h`: enum constants and one typedef for each struct, nested structs included. **It can be used without pack/unpack** and does not need the runtime. Pack/unpack declarations will be added to the same file **only on explicit request**; the default output stays without them. A firmware that needs both uses the complete header. The signature is **provisional**: it may change when the model describes the protocol (default endianness, messages, prefix). | 2026-12-23 |
-| D-048 | The generated C is tested in two ways: the text of a complete example is compared with an expected file, and headers are **checked by GCC or Clang at compile time** (`-std=c99 -Wall -Wextra -Wpedantic -Werror -fsyntax-only`). No executable is created, because antivirus programs often stop new unsigned ones. Without a compiler these tests are skipped. The total size of a struct is not checked, because padding depends on the target. | 2026-12-23 |
+| ID | Date | Decision |
+|----|------|----------|
+| D-030 | 2026-12-12 | Language standard: **C99** (`stdint.h`, `stdbool.h`). |
+| D-031 | 2026-12-12 | API: functions return a `pcf_status_t`; lengths are returned through an output parameter. Each message also gets `*_MIN_SIZE` and `*_MAX_SIZE` constants for static buffer sizing. |
+| D-032 | 2026-12-12 | Status codes (see below). `PCF_ERR_BAD_LEN` added on 2026-12-13. |
+| D-033 | 2026-12-12 | Embedded constraints: no dynamic allocation (`malloc` / `free`); no `memcpy` of structs onto the buffer (every field is serialized byte by byte, independent of CPU padding and endianness); no recursion; no mutable global state (reentrant code). |
+| D-034 | 2026-12-12 | Coding rules: **inspired by MISRA C:2012**. The main rules are followed; compliance is not guaranteed and not checked automatically. |
+| D-035 | 2026-12-12 | File layout: one `.h` / `.c` pair **per protocol**, holding all its messages (e.g. `telemetry_proto.h` / `telemetry_proto.c`). |
+| D-036 | 2026-12-12 | A separate, hand-written runtime `pcf_runtime.h` / `pcf_runtime.c` (status codes, CRC routines, endianness helpers), written once and shared by all protocols. It is not regenerated. |
+| D-037 | 2026-12-12 | Naming scheme (see below). |
+| D-038 | 2026-12-13 | Enum fields are stored in the C struct as the **fixed-width integer** of their base type (e.g. `uint8_t`), with one constant per value. No C `enum` is used for them, because its size depends on the compiler. |
+| D-039 | 2026-12-13 | Bit groups are stored in the C struct as **separate members**: `bool` for one bit, otherwise the smallest unsigned integer that fits. Pack and unpack use shifts and masks. C bitfields are not used, because their layout depends on the compiler. |
+| D-046 | 2026-12-23 | The bit groups of a bitfield field are members of a **sub-struct named after the field** (`msg.flags.ready`), so different fields can use the same group names. A field with only reserved bits has no member. |
+| D-047 | 2026-12-23 | `generate_header(protocol, structs)` returns the text of `<protocol>_proto.h`: enum constants and one typedef for each struct, nested structs included. **It can be used without pack/unpack** and does not need the runtime. Pack/unpack declarations will be added to the same file **only on explicit request**; the default output stays without them. A firmware that needs both uses the complete header. The signature is **provisional**: it may change when the model describes the protocol (default endianness, messages, prefix). |
+| D-048 | 2026-12-23 | The generated C is tested in two ways: the text of a complete example is compared with an expected file, and headers are **checked by GCC or Clang at compile time** (`-std=c99 -Wall -Wextra -Wpedantic -Werror -fsyntax-only`). No executable is created, because antivirus programs often stop new unsigned ones. Without a compiler these tests are skipped. The total size of a struct is not checked, because padding depends on the target. |
 
 ### API shape (D-031)
 
@@ -116,17 +118,25 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 
 ## 5. Python project
 
-| ID | Decision | Date |
-|----|----------|------|
-| D-040 | Development on **Python 3.13**; minimum supported version **3.11**. | 2026-12-12 |
-| D-041 | Environment and dependencies: **venv + pip**, configured in `pyproject.toml`. | 2026-12-12 |
-| D-042 | **`src/` layout**: package in `src/pycframe/`, tests in `tests/`, so tests run against the installed package. | 2026-12-12 |
-| D-043 | Build backend: **setuptools**. | 2026-12-12 |
-| D-044 | Test framework: **pytest** (development dependency only). | 2026-12-13 |
-| D-045 | The version number is written by hand **only in `pyproject.toml`**. `pycframe.__version__` reads it at runtime with `importlib.metadata`, so the package must be reinstalled after a version change. | 2026-12-23 |
+| ID | Date | Decision |
+|----|------|----------|
+| D-040 | 2026-12-12 | Development on **Python 3.13**; minimum supported version **3.11**. |
+| D-041 | 2026-12-12 | Environment and dependencies: **venv + pip**, configured in `pyproject.toml`. |
+| D-042 | 2026-12-12 | **`src/` layout**: package in `src/pycframe/`, tests in `tests/`, so tests run against the installed package. |
+| D-043 | 2026-12-12 | Build backend: **setuptools**. |
+| D-044 | 2026-12-13 | Test framework: **pytest** (development dependency only). |
+| D-045 | 2026-12-23 | The version number is written by hand **only in `pyproject.toml`**. `pycframe.__version__` reads it at runtime with `importlib.metadata`, so the package must be reinstalled after a version change. |
 
-## 6. Open decisions
+## 6. Deferred
+
+| Topic | Note |
+|-------|------|
+| `char` and strings | After v1. Semantics to be defined if needed. |
+| Conditional fields / discriminated unions | After v1. |
+| Framing and byte stuffing (SLIP, COBS, DLE) | After v1. |
+| C name conflicts not detected by `generate_header` | Until pack/unpack is designed. Known cases: a protocol named `pcf` with a struct `status` (clashes with `pcf_status_t`); an enum value whose constant equals a message constant of D-037 (`ID`, `MIN_SIZE`, `MAX_SIZE`); a field named like a `stdint.h` macro. |
+
+## 7. Open
 
 - Detailed design of the Python description classes.
 - How to test the generated pack/unpack functions (round trip).
-- Line-ending policy (`.gitattributes`).
