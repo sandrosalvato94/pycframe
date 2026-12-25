@@ -2,6 +2,40 @@
 
 #include "motor_proto.h"
 
+static bool motor_direction_is_valid(uint8_t value)
+{
+    bool valid;
+
+    switch (value) {
+    case MOTOR_DIRECTION_FORWARD:
+    case MOTOR_DIRECTION_REVERSE:
+        valid = true;
+        break;
+    default:
+        valid = false;
+        break;
+    }
+
+    return valid;
+}
+
+static bool motor_fault_is_valid(int16_t value)
+{
+    bool valid;
+
+    switch (value) {
+    case MOTOR_FAULT_NONE:
+    case MOTOR_FAULT_SENSOR:
+        valid = true;
+        break;
+    default:
+        valid = false;
+        break;
+    }
+
+    return valid;
+}
+
 pcf_status_t motor_status_pack(const motor_status_t *msg,
                                uint8_t *buf, size_t buf_len, size_t *out_len)
 {
@@ -47,6 +81,58 @@ pcf_status_t motor_status_unpack(motor_status_t *msg,
         msg->code = buf[22];
 
         *consumed = 23u;
+    }
+
+    return status;
+}
+
+pcf_status_t motor_command_pack(const motor_command_t *msg,
+                                uint8_t *buf, size_t buf_len, size_t *out_len)
+{
+    pcf_status_t status = PCF_OK;
+
+    if ((msg == NULL) || (buf == NULL) || (out_len == NULL)) {
+        status = PCF_ERR_NULL_PTR;
+    } else if (buf_len < MOTOR_COMMAND_MAX_SIZE) {
+        status = PCF_ERR_BUF_TOO_SMALL;
+    } else if (!motor_direction_is_valid(msg->direction)) {
+        status = PCF_ERR_BAD_ENUM;
+    } else if (!motor_fault_is_valid(msg->fault)) {
+        status = PCF_ERR_BAD_ENUM;
+    } else if (!motor_direction_is_valid(msg->previous)) {
+        status = PCF_ERR_BAD_ENUM;
+    } else {
+        buf[0] = msg->direction;
+        pcf_put_u16_be(&buf[1], (uint16_t)msg->fault);
+        buf[3] = msg->previous;
+
+        *out_len = 4u;
+    }
+
+    return status;
+}
+
+pcf_status_t motor_command_unpack(motor_command_t *msg,
+                                  const uint8_t *buf, size_t buf_len, size_t *consumed)
+{
+    pcf_status_t status = PCF_OK;
+
+    if ((msg == NULL) || (buf == NULL) || (consumed == NULL)) {
+        status = PCF_ERR_NULL_PTR;
+    } else if (buf_len < MOTOR_COMMAND_MIN_SIZE) {
+        status = PCF_ERR_BUF_TOO_SMALL;
+    } else if (!motor_direction_is_valid(buf[0])) {
+        status = PCF_ERR_BAD_ENUM;
+    } else if (!motor_fault_is_valid((int16_t)pcf_get_u16_be(&buf[1]))) {
+        status = PCF_ERR_BAD_ENUM;
+    } else if (!motor_direction_is_valid(buf[3])) {
+        status = PCF_ERR_BAD_ENUM;
+    } else {
+        msg->direction = buf[0];
+        msg->fault = (int16_t)pcf_get_u16_be(&buf[1]);
+        msg->previous = buf[3];
+
+        *consumed = 4u;
     }
 
     return status;

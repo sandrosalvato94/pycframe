@@ -9,6 +9,12 @@
 
 #include "pcf_runtime.h"
 
+#define MOTOR_DIRECTION_FORWARD ((uint8_t)0u)
+#define MOTOR_DIRECTION_REVERSE ((uint8_t)1u)
+
+#define MOTOR_FAULT_NONE ((int16_t)0)
+#define MOTOR_FAULT_SENSOR ((int16_t)-300)
+
 typedef struct {
     uint32_t rpm;
     uint16_t legacy_id;
@@ -20,6 +26,12 @@ typedef struct {
     uint8_t code;
 } motor_status_t;
 
+typedef struct {
+    uint8_t direction;
+    int16_t fault;
+    uint8_t previous;
+} motor_command_t;
+
 #define MOTOR_STATUS_MIN_SIZE (23u)
 #define MOTOR_STATUS_MAX_SIZE (23u)
 
@@ -27,5 +39,13 @@ pcf_status_t motor_status_pack(const motor_status_t *msg,
                                uint8_t *buf, size_t buf_len, size_t *out_len);
 pcf_status_t motor_status_unpack(motor_status_t *msg,
                                  const uint8_t *buf, size_t buf_len, size_t *consumed);
+
+#define MOTOR_COMMAND_MIN_SIZE (4u)
+#define MOTOR_COMMAND_MAX_SIZE (4u)
+
+pcf_status_t motor_command_pack(const motor_command_t *msg,
+                                uint8_t *buf, size_t buf_len, size_t *out_len);
+pcf_status_t motor_command_unpack(motor_command_t *msg,
+                                  const uint8_t *buf, size_t buf_len, size_t *consumed);
 
 #endif /* MOTOR_PROTO_H */
