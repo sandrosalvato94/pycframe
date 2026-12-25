@@ -130,6 +130,7 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 | D-053 | 2026-12-25 | Linter and formatter: **Ruff**, with its default rules and lines up to 100 characters. It runs only in CI, recognized by the environment variable `CI=true`. |
 | D-054 | 2026-12-25 | Coverage of lines and branches is shown by **pytest-cov** at every test run, with no minimum threshold. |
 | D-055 | 2026-12-25 | `scripts/check.py` runs linter, format check and tests, never modifies files and runs every check even if one fails. |
+| D-056 | 2026-12-25 | Continuous integration: **GitHub Actions** runs `scripts/check.py` at every push to `develop` and `main`, on Ubuntu and Windows, with Python 3.11 and 3.13. Every combination runs to the end, even if another one fails. |
 
 ## 6. Deferred
 
