@@ -151,6 +151,25 @@ In C each packet has its own type, here `motor_reading_t` and `motor_report_t`.
 Only the messages are listed in `Protocol`: the packets they contain are generated
 as well.
 
+### Byte order
+
+The fields are little-endian by default. Another order is given for the whole
+protocol, or for a single field of more than one byte:
+
+```python
+from pycframe import Packet, Protocol
+
+report = Packet("report")
+report.u16("voltage")
+report.u16("legacy_id", endian="little")
+
+Protocol("motor", [report], endian="big").generate()
+```
+
+In an array the order applies to each element, and to the field with its length.
+The byte order belongs to the message on the wire: it does not change the
+generated header.
+
 ### Generated files
 
 `generate()` writes in the folder `output`, inside the current one, and creates it

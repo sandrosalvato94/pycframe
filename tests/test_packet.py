@@ -461,3 +461,104 @@ def test_enum_has_one_size_in_nested_packets_too():
     outer.enum_u16("b", direction)
     with pytest.raises(ValueError, match=r"it is u8 in inner\.a and u16 in outer\.b"):
         Protocol("app", [outer])
+
+
+def fields_of(packet):
+    return Protocol("app", [packet])._structs[0].fields
+
+
+@pytest.mark.parametrize("endian", ["little", "big", None])
+@pytest.mark.parametrize("name", [n for n in BASE_TYPES if getattr(types, n).size > 1])
+def test_endian_of_every_method(name, endian):
+    # The byte order is not visible in the header.
+    type_ = getattr(types, name)
+    packet = Packet("msg")
+    getattr(packet, name)("value", endian=endian)
+    getattr(packet, f"array_{name}")("array", 3, endian=endian)
+    expected = [Field("value", type_, endian), Field("array", ArrayType(type_, 3), endian)]
+    if name in INTEGERS:
+        enum = Enum("direction", DIRECTION)
+        getattr(packet, f"enum_{name}")("mode", enum, endian=endian)
+        getattr(packet, f"array_enum_{name}")("modes", enum, 3, endian=endian)
+        enum_type = EnumType("direction", type_, DIRECTION)
+        expected.append(Field("mode", enum_type, endian))
+        expected.append(Field("modes", ArrayType(enum_type, 3), endian))
+    if name in INTEGERS[:4]:
+        width = type_.size * 8
+        getattr(packet, f"bitfield_{name}")("flags", endian=endian).bits("all", width)
+        expected.append(Field("flags", BitfieldType(type_, [Bits("all", width)]), endian))
+    assert fields_of(packet) == tuple(expected)
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "u8",
+        "i8",
+        "bool8",
+        "array_u8",
+        "array_i8",
+        "array_bool8",
+        "enum_u8",
+        "enum_i8",
+        "array_enum_u8",
+        "array_enum_i8",
+        "bitfield_u8",
+        "struct",
+        "array_struct",
+    ],
+)
+def test_no_endian_for_one_byte_and_nested_packets(method):
+    with pytest.raises(TypeError, match="unexpected keyword argument 'endian'"):
+        getattr(Packet("msg"), method)("a", endian="big")
+
+
+@pytest.mark.parametrize(("length", "endian"), [(255, None), (256, "big")])
+def test_length_field_has_the_byte_order_of_its_array(length, endian):
+    packet = Packet("msg")
+    packet.array_u16("data", length, var_length=True, endian="big")
+    packet.array_u8("text", 300, var_length=True)
+    data_length, data, text_length, text = fields_of(packet)
+    assert (data_length.endian, data.endian) == (endian, "big")
+    assert (text_length.endian, text.endian) == (None, None)
+
+
+@pytest.mark.parametrize("endian", ["Big", "", 1, True])
+def test_wrong_endian(endian):
+    message = "endian must be 'little' or 'big', not "
+    packet = Packet("msg")
+    for add in (
+        lambda: packet.u16("a", endian=endian),
+        lambda: packet.array_u16("a", 2, endian=endian),
+        lambda: packet.bitfield_u16("a", endian=endian),
+    ):
+        with pytest.raises(ValueError, match=f"^packet 'msg', field 'a': {message}"):
+            add()
+    packet.u8("a")  # the refused fields leave nothing behind
+    with pytest.raises(ValueError, match=f"^protocol 'app': {message}"):
+        Protocol("app", [packet], endian=endian)
+    with pytest.raises(ValueError, match=message):
+        Protocol("app", [packet], endian=None)
+    packet.u8("still_open")
+
+
+def test_protocol_is_little_endian_by_default():
+    assert Protocol("app", [new_reading()]).endian == "little"
+    assert Protocol("app", [new_reading()], endian="big").endian == "big"
+
+
+def test_endian_does_not_change_the_header():
+    plain, big = Packet("msg"), Packet("msg")
+    plain.u16("a")
+    big.u16("a", endian="big")
+    assert header_of(plain) == header_of(big)
+
+
+def test_packets_that_differ_only_in_endian_are_different():
+    first, second, outer = Packet("item"), Packet("item"), Packet("outer")
+    first.u16("a")
+    second.u16("a", endian="big")
+    outer.struct("x", first)
+    outer.struct("y", second)
+    with pytest.raises(ValueError, match="two different packets have the same name 'item'"):
+        Protocol("app", [outer])

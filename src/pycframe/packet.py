@@ -17,6 +17,8 @@ from pycframe.types import (
     _check_c_name,
 )
 
+Endian = Literal["little", "big"]
+
 # Types of the length of an array, from the smallest.
 _LENGTH_TYPES = (types.u8, types.u16, types.u32)
 
@@ -52,16 +54,31 @@ def _enum_type(enum: Enum, base: BaseType) -> EnumType:
     return EnumType(enum.name, base, enum.values)
 
 
-def _value(name: str, type_: BaseType | EnumType | StructType) -> list[Field]:
+def _check_endian(endian: object) -> None:
+    if endian not in ("little", "big"):
+        raise ValueError(f"endian must be 'little' or 'big', not {endian!r}")
+
+
+def _value(
+    name: str, type_: BaseType | EnumType | StructType, endian: Endian | None = None
+) -> list[Field]:
     _check_name(name, "field name")
-    return [Field(name, type_)]
+    if endian is not None:
+        _check_endian(endian)
+    return [Field(name, type_, endian)]
 
 
 def _array(
-    name: str, element: BaseType | EnumType | StructType, length: int, var_length: bool
+    name: str,
+    element: BaseType | EnumType | StructType,
+    length: int,
+    var_length: bool,
+    endian: Endian | None = None,
 ) -> list[Field]:
     _check_name(name, "field name")
-    fixed = Field(name, ArrayType(element, length))
+    if endian is not None:
+        _check_endian(endian)
+    fixed = Field(name, ArrayType(element, length), endian)
     if not isinstance(var_length, bool):
         raise ValueError(f"var_length must be True or False, not {var_length!r}")
     if not var_length:
@@ -69,18 +86,25 @@ def _array(
     length_type = next((t for t in _LENGTH_TYPES if length <= t.max_value), None)
     if length_type is None:
         raise ValueError(f"array length {length} does not fit in {_LENGTH_TYPES[-1].name}")
-    counter = Field(f"{name}_length", length_type)
-    return [counter, Field(name, VarArrayType(element, counter.name, length))]
+    # The length has the byte order of its array, if it takes more than one byte.
+    length_endian = endian if length_type.size > 1 else None
+    counter = Field(f"{name}_length", length_type, length_endian)
+    return [counter, Field(name, VarArrayType(element, counter.name, length), endian)]
 
 
-def _enum_value(name: str, enum: Enum, base: BaseType) -> list[Field]:
-    return _value(name, _enum_type(enum, base))
+def _enum_value(name: str, enum: Enum, base: BaseType, endian: Endian | None = None) -> list[Field]:
+    return _value(name, _enum_type(enum, base), endian)
 
 
 def _enum_array(
-    name: str, enum: Enum, base: BaseType, length: int, var_length: bool
+    name: str,
+    enum: Enum,
+    base: BaseType,
+    length: int,
+    var_length: bool,
+    endian: Endian | None = None,
 ) -> list[Field]:
-    return _array(name, _enum_type(enum, base), length, var_length)
+    return _array(name, _enum_type(enum, base), length, var_length, endian)
 
 
 def _named_bits(name: str, width: int) -> Bits:
@@ -96,12 +120,18 @@ class Bitfield:
     """
 
     def __init__(
-        self, packet: "Packet", name: str, base: BaseType, bit_order: Literal["lsb", "msb"]
+        self,
+        packet: "Packet",
+        name: str,
+        base: BaseType,
+        bit_order: Literal["lsb", "msb"],
+        endian: Endian | None,
     ) -> None:
         self.name = name
         self._packet = packet
         self._base = base
         self._bit_order = bit_order
+        self._endian = endian
         self._groups: list[Bits] = []
 
     def bit(self, name: str) -> None:
@@ -148,7 +178,8 @@ class Bitfield:
                 f"{self._label}: {left} of {self._base.size * 8} bits are not declared, "
                 f"add them or use reserved({left})"
             )
-        return Field(self.name, BitfieldType(self._base, self._groups, self._bit_order))
+        type_ = BitfieldType(self._base, self._groups, self._bit_order)
+        return Field(self.name, type_, self._endian)
 
 
 class Packet:
@@ -159,6 +190,9 @@ class Packet:
     are added to the object returned by its method. With
     ``var_length=True`` the length of an array is the maximum: a field named
     ``<name>_length``, right before the array, holds the number of valid elements.
+
+    Fields of more than one byte follow the byte order of the protocol, unless
+    ``endian`` is given.
 
     A packet is complete when it is used, in a protocol or as a field of another
     packet: later fields are an error.
@@ -174,41 +208,41 @@ class Packet:
         """Add an unsigned integer of 8 bits."""
         self._add(_value, name, types.u8)
 
-    def u16(self, name: str) -> None:
+    def u16(self, name: str, *, endian: Endian | None = None) -> None:
         """Add an unsigned integer of 16 bits."""
-        self._add(_value, name, types.u16)
+        self._add(_value, name, types.u16, endian)
 
-    def u32(self, name: str) -> None:
+    def u32(self, name: str, *, endian: Endian | None = None) -> None:
         """Add an unsigned integer of 32 bits."""
-        self._add(_value, name, types.u32)
+        self._add(_value, name, types.u32, endian)
 
-    def u64(self, name: str) -> None:
+    def u64(self, name: str, *, endian: Endian | None = None) -> None:
         """Add an unsigned integer of 64 bits."""
-        self._add(_value, name, types.u64)
+        self._add(_value, name, types.u64, endian)
 
     def i8(self, name: str) -> None:
         """Add a signed integer of 8 bits."""
         self._add(_value, name, types.i8)
 
-    def i16(self, name: str) -> None:
+    def i16(self, name: str, *, endian: Endian | None = None) -> None:
         """Add a signed integer of 16 bits."""
-        self._add(_value, name, types.i16)
+        self._add(_value, name, types.i16, endian)
 
-    def i32(self, name: str) -> None:
+    def i32(self, name: str, *, endian: Endian | None = None) -> None:
         """Add a signed integer of 32 bits."""
-        self._add(_value, name, types.i32)
+        self._add(_value, name, types.i32, endian)
 
-    def i64(self, name: str) -> None:
+    def i64(self, name: str, *, endian: Endian | None = None) -> None:
         """Add a signed integer of 64 bits."""
-        self._add(_value, name, types.i64)
+        self._add(_value, name, types.i64, endian)
 
-    def f32(self, name: str) -> None:
+    def f32(self, name: str, *, endian: Endian | None = None) -> None:
         """Add a floating point number of 32 bits."""
-        self._add(_value, name, types.f32)
+        self._add(_value, name, types.f32, endian)
 
-    def f64(self, name: str) -> None:
+    def f64(self, name: str, *, endian: Endian | None = None) -> None:
         """Add a floating point number of 64 bits."""
-        self._add(_value, name, types.f64)
+        self._add(_value, name, types.f64, endian)
 
     def bool8(self, name: str) -> None:
         """Add a boolean, one byte on the wire."""
@@ -218,41 +252,57 @@ class Packet:
         """Add an array of unsigned integers of 8 bits."""
         self._add(_array, name, types.u8, length, var_length)
 
-    def array_u16(self, name: str, length: int, *, var_length: bool = False) -> None:
+    def array_u16(
+        self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None
+    ) -> None:
         """Add an array of unsigned integers of 16 bits."""
-        self._add(_array, name, types.u16, length, var_length)
+        self._add(_array, name, types.u16, length, var_length, endian)
 
-    def array_u32(self, name: str, length: int, *, var_length: bool = False) -> None:
+    def array_u32(
+        self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None
+    ) -> None:
         """Add an array of unsigned integers of 32 bits."""
-        self._add(_array, name, types.u32, length, var_length)
+        self._add(_array, name, types.u32, length, var_length, endian)
 
-    def array_u64(self, name: str, length: int, *, var_length: bool = False) -> None:
+    def array_u64(
+        self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None
+    ) -> None:
         """Add an array of unsigned integers of 64 bits."""
-        self._add(_array, name, types.u64, length, var_length)
+        self._add(_array, name, types.u64, length, var_length, endian)
 
     def array_i8(self, name: str, length: int, *, var_length: bool = False) -> None:
         """Add an array of signed integers of 8 bits."""
         self._add(_array, name, types.i8, length, var_length)
 
-    def array_i16(self, name: str, length: int, *, var_length: bool = False) -> None:
+    def array_i16(
+        self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None
+    ) -> None:
         """Add an array of signed integers of 16 bits."""
-        self._add(_array, name, types.i16, length, var_length)
+        self._add(_array, name, types.i16, length, var_length, endian)
 
-    def array_i32(self, name: str, length: int, *, var_length: bool = False) -> None:
+    def array_i32(
+        self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None
+    ) -> None:
         """Add an array of signed integers of 32 bits."""
-        self._add(_array, name, types.i32, length, var_length)
+        self._add(_array, name, types.i32, length, var_length, endian)
 
-    def array_i64(self, name: str, length: int, *, var_length: bool = False) -> None:
+    def array_i64(
+        self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None
+    ) -> None:
         """Add an array of signed integers of 64 bits."""
-        self._add(_array, name, types.i64, length, var_length)
+        self._add(_array, name, types.i64, length, var_length, endian)
 
-    def array_f32(self, name: str, length: int, *, var_length: bool = False) -> None:
+    def array_f32(
+        self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None
+    ) -> None:
         """Add an array of floating point numbers of 32 bits."""
-        self._add(_array, name, types.f32, length, var_length)
+        self._add(_array, name, types.f32, length, var_length, endian)
 
-    def array_f64(self, name: str, length: int, *, var_length: bool = False) -> None:
+    def array_f64(
+        self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None
+    ) -> None:
         """Add an array of floating point numbers of 64 bits."""
-        self._add(_array, name, types.f64, length, var_length)
+        self._add(_array, name, types.f64, length, var_length, endian)
 
     def array_bool8(self, name: str, length: int, *, var_length: bool = False) -> None:
         """Add an array of booleans, one byte each on the wire."""
@@ -262,33 +312,33 @@ class Packet:
         """Add an enum stored in an unsigned integer of 8 bits."""
         self._add(_enum_value, name, enum, types.u8)
 
-    def enum_u16(self, name: str, enum: Enum) -> None:
+    def enum_u16(self, name: str, enum: Enum, *, endian: Endian | None = None) -> None:
         """Add an enum stored in an unsigned integer of 16 bits."""
-        self._add(_enum_value, name, enum, types.u16)
+        self._add(_enum_value, name, enum, types.u16, endian)
 
-    def enum_u32(self, name: str, enum: Enum) -> None:
+    def enum_u32(self, name: str, enum: Enum, *, endian: Endian | None = None) -> None:
         """Add an enum stored in an unsigned integer of 32 bits."""
-        self._add(_enum_value, name, enum, types.u32)
+        self._add(_enum_value, name, enum, types.u32, endian)
 
-    def enum_u64(self, name: str, enum: Enum) -> None:
+    def enum_u64(self, name: str, enum: Enum, *, endian: Endian | None = None) -> None:
         """Add an enum stored in an unsigned integer of 64 bits."""
-        self._add(_enum_value, name, enum, types.u64)
+        self._add(_enum_value, name, enum, types.u64, endian)
 
     def enum_i8(self, name: str, enum: Enum) -> None:
         """Add an enum stored in a signed integer of 8 bits."""
         self._add(_enum_value, name, enum, types.i8)
 
-    def enum_i16(self, name: str, enum: Enum) -> None:
+    def enum_i16(self, name: str, enum: Enum, *, endian: Endian | None = None) -> None:
         """Add an enum stored in a signed integer of 16 bits."""
-        self._add(_enum_value, name, enum, types.i16)
+        self._add(_enum_value, name, enum, types.i16, endian)
 
-    def enum_i32(self, name: str, enum: Enum) -> None:
+    def enum_i32(self, name: str, enum: Enum, *, endian: Endian | None = None) -> None:
         """Add an enum stored in a signed integer of 32 bits."""
-        self._add(_enum_value, name, enum, types.i32)
+        self._add(_enum_value, name, enum, types.i32, endian)
 
-    def enum_i64(self, name: str, enum: Enum) -> None:
+    def enum_i64(self, name: str, enum: Enum, *, endian: Endian | None = None) -> None:
         """Add an enum stored in a signed integer of 64 bits."""
-        self._add(_enum_value, name, enum, types.i64)
+        self._add(_enum_value, name, enum, types.i64, endian)
 
     def array_enum_u8(
         self, name: str, enum: Enum, length: int, *, var_length: bool = False
@@ -297,22 +347,40 @@ class Packet:
         self._add(_enum_array, name, enum, types.u8, length, var_length)
 
     def array_enum_u16(
-        self, name: str, enum: Enum, length: int, *, var_length: bool = False
+        self,
+        name: str,
+        enum: Enum,
+        length: int,
+        *,
+        var_length: bool = False,
+        endian: Endian | None = None,
     ) -> None:
         """Add an array of enums stored in unsigned integers of 16 bits."""
-        self._add(_enum_array, name, enum, types.u16, length, var_length)
+        self._add(_enum_array, name, enum, types.u16, length, var_length, endian)
 
     def array_enum_u32(
-        self, name: str, enum: Enum, length: int, *, var_length: bool = False
+        self,
+        name: str,
+        enum: Enum,
+        length: int,
+        *,
+        var_length: bool = False,
+        endian: Endian | None = None,
     ) -> None:
         """Add an array of enums stored in unsigned integers of 32 bits."""
-        self._add(_enum_array, name, enum, types.u32, length, var_length)
+        self._add(_enum_array, name, enum, types.u32, length, var_length, endian)
 
     def array_enum_u64(
-        self, name: str, enum: Enum, length: int, *, var_length: bool = False
+        self,
+        name: str,
+        enum: Enum,
+        length: int,
+        *,
+        var_length: bool = False,
+        endian: Endian | None = None,
     ) -> None:
         """Add an array of enums stored in unsigned integers of 64 bits."""
-        self._add(_enum_array, name, enum, types.u64, length, var_length)
+        self._add(_enum_array, name, enum, types.u64, length, var_length, endian)
 
     def array_enum_i8(
         self, name: str, enum: Enum, length: int, *, var_length: bool = False
@@ -321,38 +389,62 @@ class Packet:
         self._add(_enum_array, name, enum, types.i8, length, var_length)
 
     def array_enum_i16(
-        self, name: str, enum: Enum, length: int, *, var_length: bool = False
+        self,
+        name: str,
+        enum: Enum,
+        length: int,
+        *,
+        var_length: bool = False,
+        endian: Endian | None = None,
     ) -> None:
         """Add an array of enums stored in signed integers of 16 bits."""
-        self._add(_enum_array, name, enum, types.i16, length, var_length)
+        self._add(_enum_array, name, enum, types.i16, length, var_length, endian)
 
     def array_enum_i32(
-        self, name: str, enum: Enum, length: int, *, var_length: bool = False
+        self,
+        name: str,
+        enum: Enum,
+        length: int,
+        *,
+        var_length: bool = False,
+        endian: Endian | None = None,
     ) -> None:
         """Add an array of enums stored in signed integers of 32 bits."""
-        self._add(_enum_array, name, enum, types.i32, length, var_length)
+        self._add(_enum_array, name, enum, types.i32, length, var_length, endian)
 
     def array_enum_i64(
-        self, name: str, enum: Enum, length: int, *, var_length: bool = False
+        self,
+        name: str,
+        enum: Enum,
+        length: int,
+        *,
+        var_length: bool = False,
+        endian: Endian | None = None,
     ) -> None:
         """Add an array of enums stored in signed integers of 64 bits."""
-        self._add(_enum_array, name, enum, types.i64, length, var_length)
+        self._add(_enum_array, name, enum, types.i64, length, var_length, endian)
 
     def bitfield_u8(self, name: str, *, bit_order: Literal["lsb", "msb"] = "lsb") -> Bitfield:
         """Add groups of bits stored in an unsigned integer of 8 bits."""
         return self._add_bitfield(name, types.u8, bit_order)
 
-    def bitfield_u16(self, name: str, *, bit_order: Literal["lsb", "msb"] = "lsb") -> Bitfield:
+    def bitfield_u16(
+        self, name: str, *, bit_order: Literal["lsb", "msb"] = "lsb", endian: Endian | None = None
+    ) -> Bitfield:
         """Add groups of bits stored in an unsigned integer of 16 bits."""
-        return self._add_bitfield(name, types.u16, bit_order)
+        return self._add_bitfield(name, types.u16, bit_order, endian)
 
-    def bitfield_u32(self, name: str, *, bit_order: Literal["lsb", "msb"] = "lsb") -> Bitfield:
+    def bitfield_u32(
+        self, name: str, *, bit_order: Literal["lsb", "msb"] = "lsb", endian: Endian | None = None
+    ) -> Bitfield:
         """Add groups of bits stored in an unsigned integer of 32 bits."""
-        return self._add_bitfield(name, types.u32, bit_order)
+        return self._add_bitfield(name, types.u32, bit_order, endian)
 
-    def bitfield_u64(self, name: str, *, bit_order: Literal["lsb", "msb"] = "lsb") -> Bitfield:
+    def bitfield_u64(
+        self, name: str, *, bit_order: Literal["lsb", "msb"] = "lsb", endian: Endian | None = None
+    ) -> Bitfield:
         """Add groups of bits stored in an unsigned integer of 64 bits."""
-        return self._add_bitfield(name, types.u64, bit_order)
+        return self._add_bitfield(name, types.u64, bit_order, endian)
 
     def struct(self, name: str, packet: "Packet") -> None:
         """Add another packet, stored in a struct of its own type."""
@@ -367,9 +459,13 @@ class Packet:
         packet._complete = True
 
     def _add_bitfield(
-        self, name: str, base: BaseType, bit_order: Literal["lsb", "msb"]
+        self,
+        name: str,
+        base: BaseType,
+        bit_order: Literal["lsb", "msb"],
+        endian: Endian | None = None,
     ) -> Bitfield:
-        self._add(_bitfield, name, self, base, bit_order)
+        self._add(_bitfield, name, self, base, bit_order, endian)
         return self._fields[name]
 
     def _add(
@@ -397,12 +493,18 @@ class Packet:
 
 
 def _bitfield(
-    name: str, packet: Packet, base: BaseType, bit_order: Literal["lsb", "msb"]
+    name: str,
+    packet: Packet,
+    base: BaseType,
+    bit_order: Literal["lsb", "msb"],
+    endian: Endian | None,
 ) -> list[Bitfield]:
     _check_name(name, "field name")
     if bit_order not in ("lsb", "msb"):
         raise ValueError(f"bit_order must be 'lsb' or 'msb', not {bit_order!r}")
-    return [Bitfield(packet, name, base, bit_order)]
+    if endian is not None:
+        _check_endian(endian)
+    return [Bitfield(packet, name, base, bit_order, endian)]
 
 
 def _struct_type(owner: Packet, packet: Packet) -> StructType:
@@ -471,13 +573,16 @@ def _check_enums(structs: Iterable[StructType]) -> None:
 class Protocol:
     """The messages of a protocol, from which the C code is generated.
 
-    The packets used as fields do not need to be listed.
+    The packets used as fields do not need to be listed. ``endian`` is the byte
+    order of the fields that do not have their own.
     """
 
-    def __init__(self, name: str, packets: Sequence[Packet]) -> None:
+    def __init__(self, name: str, packets: Sequence[Packet], *, endian: Endian = "little") -> None:
         _check_name(name, "protocol name")
         if not isinstance(packets, Sequence) or not packets:
             raise ValueError(f"protocol {name!r}: packets must be a list with at least one Packet")
+        if endian not in ("little", "big"):
+            raise ValueError(f"protocol {name!r}: endian must be 'little' or 'big', not {endian!r}")
         structs: dict[str, StructType] = {}
         for packet in packets:
             if not isinstance(packet, Packet):
@@ -498,6 +603,7 @@ class Protocol:
         for packet in packets:
             packet._complete = True
         self.name = name
+        self.endian = endian
         self._structs = list(structs.values())
 
     def generate(self, folder: str | Path = "output") -> None:
