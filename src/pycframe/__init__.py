@@ -2,4 +2,8 @@
 
 from importlib.metadata import version
 
+from pycframe.packet import Packet, Protocol
+
+__all__ = ["Packet", "Protocol", "__version__"]
+
 __version__ = version("pycframe")
