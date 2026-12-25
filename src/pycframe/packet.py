@@ -623,8 +623,7 @@ class Protocol:
         if pack_unpack:
             source = codec.generate_source(self.name, self._structs, self.endian)
             header = cgen.generate_header(self.name, self._structs, self._structs)
-            texts = {f"{base}.h": header, f"{base}.c": source}
-            texts.update({name: codec.read_runtime(name) for name in codec.RUNTIME_FILES})
+            texts = {f"{base}.h": header, f"{base}.c": source, codec.RUNTIME: codec.read_runtime()}
         else:
             texts = {f"{base}.h": self.generate_header()}
 

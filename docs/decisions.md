@@ -86,6 +86,7 @@ YAML (future) ──┘
 | D-071 | 2026-12-25 | With pack/unpack, the protocol name `pcf` is reserved for the runtime, and an enum value that gives the same constant as a message size is an error. |
 | D-072 | 2026-12-25 | The value of an enum is checked **by both pack and unpack**, before anything is written: an unexpected value gives `PCF_ERR_BAD_ENUM` for the whole message. A device that adds a value needs the others to be updated. |
 | D-073 | 2026-12-25 | Arrays are packed and unpacked with a **`for` loop**, whatever their length: the size of the code does not depend on it, and variable-length arrays can use the same form. The enums of an array are all checked before anything is written. |
+| D-074 | 2026-12-25 | The functions of the runtime for byte order and floating point are **`static inline`** in `pcf_runtime.h`, so that the compiler can avoid a call for every value: in the measures on a PC the code is faster and smaller. `pcf_runtime.c` is not generated until it has something to hold, such as the CRC routines. This replaces the split of D-036 for these functions and extends D-068. |
 
 ### API shape (D-031)
 
