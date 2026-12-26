@@ -91,6 +91,7 @@ YAML (future) ──┘
 | D-076 | 2026-12-26 | Of a variable-length array only the valid elements are on the wire. A length above the maximum gives `PCF_ERR_LEN_OVERFLOW` in both functions. Pack needs only the bytes of the message, not the maximum size. Unpack does not touch the elements after the received length. |
 | D-077 | 2026-12-26 | Pack refuses a group of bits with a value too large for its width, with the new status code **`PCF_ERR_BAD_BITS`**, instead of sending only the lowest bits. The code comes before `PCF_ERR_GENERIC`. This extends D-032. |
 | D-078 | 2026-12-26 | The fields of a nested packet are packed and unpacked **inside the functions of the message**, without functions for each struct. Arrays can be nested up to **three levels**, with the indexes `i`, `j` and `k`; the header has no limit. When the elements of an array have different sizes, pack computes the size of the message with a loop before it checks the buffer. |
+| D-079 | 2026-12-26 | The package description names both the data types and the pack/unpack functions, now that both are generated: "Generate C99 data types and pack/unpack functions from a Python description of serial protocol messages." This replaces D-058. |
 
 ### API shape (D-031)
 

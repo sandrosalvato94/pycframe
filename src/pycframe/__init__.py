@@ -1,4 +1,7 @@
-"""PyCFrame: generate C99 data types from a Python description of serial protocol messages."""
+"""PyCFrame: generate C99 data types and pack/unpack functions.
+
+They come from a Python description of serial protocol messages.
+"""
 
 from importlib.metadata import version
 
