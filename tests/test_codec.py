@@ -783,7 +783,7 @@ def test_constants(tmp_path):
     packet.array_struct("variable", item, 3, var_length=True)
     for array in ("fixed", "variable"):
         names += [(f"{array}[{i}].mark", "APP_ITEM_MARK") for i in (0, 1)]
-    wire += "01 5A 02 5A 02 03 5A 04 5A".split()
+    wire += ["01", "5A", "02", "5A", "02", "03", "5A", "04", "5A"]
     size = len(wire)
     Protocol("app", [packet]).generate(tmp_path, pack_unpack=True)
     values = [(value, big) for type_, value, big in VALUES if type_[0] in "ui"]
