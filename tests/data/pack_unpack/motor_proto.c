@@ -46,16 +46,26 @@ pcf_status_t motor_status_pack(const motor_status_t *msg,
     } else if (buf_len < MOTOR_STATUS_MAX_SIZE) {
         status = PCF_ERR_BUF_TOO_SMALL;
     } else {
-        pcf_put_u32_le(&buf[0], msg->rpm);
-        pcf_put_u16_be(&buf[4], msg->legacy_id);
-        buf[6] = msg->ready ? 1u : 0u;
-        buf[7] = (uint8_t)msg->offset;
-        pcf_put_u16_le(&buf[8], (uint16_t)msg->torque);
-        pcf_put_u32_le(&buf[10], pcf_f32_to_u32(msg->voltage));
-        pcf_put_u64_be(&buf[14], pcf_f64_to_u64(msg->energy));
-        buf[22] = msg->code;
+        size_t pos = 0u;
 
-        *out_len = 23u;
+        pcf_put_u32_le(&buf[pos], msg->rpm);
+        pos += 4u;
+        pcf_put_u16_be(&buf[pos], msg->legacy_id);
+        pos += 2u;
+        buf[pos] = msg->ready ? 1u : 0u;
+        pos += 1u;
+        buf[pos] = (uint8_t)msg->offset;
+        pos += 1u;
+        pcf_put_u16_le(&buf[pos], (uint16_t)msg->torque);
+        pos += 2u;
+        pcf_put_u32_le(&buf[pos], pcf_f32_to_u32(msg->voltage));
+        pos += 4u;
+        pcf_put_u64_be(&buf[pos], pcf_f64_to_u64(msg->energy));
+        pos += 8u;
+        buf[pos] = msg->code;
+        pos += 1u;
+
+        *out_len = pos;
     }
 
     return status;
@@ -71,16 +81,26 @@ pcf_status_t motor_status_unpack(motor_status_t *msg,
     } else if (buf_len < MOTOR_STATUS_MIN_SIZE) {
         status = PCF_ERR_BUF_TOO_SMALL;
     } else {
-        msg->rpm = pcf_get_u32_le(&buf[0]);
-        msg->legacy_id = pcf_get_u16_be(&buf[4]);
-        msg->ready = (buf[6] != 0u);
-        msg->offset = (int8_t)buf[7];
-        msg->torque = (int16_t)pcf_get_u16_le(&buf[8]);
-        msg->voltage = pcf_u32_to_f32(pcf_get_u32_le(&buf[10]));
-        msg->energy = pcf_u64_to_f64(pcf_get_u64_be(&buf[14]));
-        msg->code = buf[22];
+        size_t pos = 0u;
 
-        *consumed = 23u;
+        msg->rpm = pcf_get_u32_le(&buf[pos]);
+        pos += 4u;
+        msg->legacy_id = pcf_get_u16_be(&buf[pos]);
+        pos += 2u;
+        msg->ready = (buf[pos] != 0u);
+        pos += 1u;
+        msg->offset = (int8_t)buf[pos];
+        pos += 1u;
+        msg->torque = (int16_t)pcf_get_u16_le(&buf[pos]);
+        pos += 2u;
+        msg->voltage = pcf_u32_to_f32(pcf_get_u32_le(&buf[pos]));
+        pos += 4u;
+        msg->energy = pcf_u64_to_f64(pcf_get_u64_be(&buf[pos]));
+        pos += 8u;
+        msg->code = buf[pos];
+        pos += 1u;
+
+        *consumed = pos;
     }
 
     return status;
@@ -102,11 +122,16 @@ pcf_status_t motor_command_pack(const motor_command_t *msg,
     } else if (!motor_direction_is_valid(msg->previous)) {
         status = PCF_ERR_BAD_ENUM;
     } else {
-        buf[0] = msg->direction;
-        pcf_put_u16_be(&buf[1], (uint16_t)msg->fault);
-        buf[3] = msg->previous;
+        size_t pos = 0u;
 
-        *out_len = 4u;
+        buf[pos] = msg->direction;
+        pos += 1u;
+        pcf_put_u16_be(&buf[pos], (uint16_t)msg->fault);
+        pos += 2u;
+        buf[pos] = msg->previous;
+        pos += 1u;
+
+        *out_len = pos;
     }
 
     return status;
@@ -121,18 +146,34 @@ pcf_status_t motor_command_unpack(motor_command_t *msg,
         status = PCF_ERR_NULL_PTR;
     } else if (buf_len < MOTOR_COMMAND_MIN_SIZE) {
         status = PCF_ERR_BUF_TOO_SMALL;
-    } else if (!motor_direction_is_valid(buf[0])) {
-        status = PCF_ERR_BAD_ENUM;
-    } else if (!motor_fault_is_valid((int16_t)pcf_get_u16_be(&buf[1]))) {
-        status = PCF_ERR_BAD_ENUM;
-    } else if (!motor_direction_is_valid(buf[3])) {
-        status = PCF_ERR_BAD_ENUM;
     } else {
-        msg->direction = buf[0];
-        msg->fault = (int16_t)pcf_get_u16_be(&buf[1]);
-        msg->previous = buf[3];
+        size_t pos = 0u;
 
-        *consumed = 4u;
+        /* First pass: checks only. */
+        if (!motor_direction_is_valid(buf[pos])) {
+            status = PCF_ERR_BAD_ENUM;
+        }
+        pos += 1u;
+        if (!motor_fault_is_valid((int16_t)pcf_get_u16_be(&buf[pos]))) {
+            status = PCF_ERR_BAD_ENUM;
+        }
+        pos += 2u;
+        if (!motor_direction_is_valid(buf[pos])) {
+            status = PCF_ERR_BAD_ENUM;
+        }
+
+        /* Second pass: the message is valid. */
+        if (status == PCF_OK) {
+            pos = 0u;
+            msg->direction = buf[pos];
+            pos += 1u;
+            msg->fault = (int16_t)pcf_get_u16_be(&buf[pos]);
+            pos += 2u;
+            msg->previous = buf[pos];
+            pos += 1u;
+
+            *consumed = pos;
+        }
     }
 
     return status;
@@ -148,6 +189,8 @@ pcf_status_t motor_history_pack(const motor_history_t *msg,
     } else if (buf_len < MOTOR_HISTORY_MAX_SIZE) {
         status = PCF_ERR_BUF_TOO_SMALL;
     } else {
+        size_t pos = 0u;
+
         for (size_t i = 0u; i < 3u; i++) {
             if (!motor_direction_is_valid(msg->directions[i])) {
                 status = PCF_ERR_BAD_ENUM;
@@ -155,16 +198,20 @@ pcf_status_t motor_history_pack(const motor_history_t *msg,
         }
 
         if (status == PCF_OK) {
-            pcf_put_u32_le(&buf[0], msg->time);
+            pcf_put_u32_le(&buf[pos], msg->time);
+            pos += 4u;
             for (size_t i = 0u; i < 4u; i++) {
-                pcf_put_u16_le(&buf[4u + (2u * i)], (uint16_t)msg->samples[i]);
+                pcf_put_u16_le(&buf[pos], (uint16_t)msg->samples[i]);
+                pos += 2u;
             }
             for (size_t i = 0u; i < 3u; i++) {
-                buf[12u + i] = msg->directions[i];
+                buf[pos] = msg->directions[i];
+                pos += 1u;
             }
-            buf[15] = msg->code;
+            buf[pos] = msg->code;
+            pos += 1u;
 
-            *out_len = 16u;
+            *out_len = pos;
         }
     }
 
@@ -181,23 +228,34 @@ pcf_status_t motor_history_unpack(motor_history_t *msg,
     } else if (buf_len < MOTOR_HISTORY_MIN_SIZE) {
         status = PCF_ERR_BUF_TOO_SMALL;
     } else {
+        size_t pos = 0u;
+
+        /* First pass: checks only. */
+        pos += 12u;
         for (size_t i = 0u; i < 3u; i++) {
-            if (!motor_direction_is_valid(buf[12u + i])) {
+            if (!motor_direction_is_valid(buf[pos])) {
                 status = PCF_ERR_BAD_ENUM;
             }
+            pos += 1u;
         }
 
+        /* Second pass: the message is valid. */
         if (status == PCF_OK) {
-            msg->time = pcf_get_u32_le(&buf[0]);
+            pos = 0u;
+            msg->time = pcf_get_u32_le(&buf[pos]);
+            pos += 4u;
             for (size_t i = 0u; i < 4u; i++) {
-                msg->samples[i] = (int16_t)pcf_get_u16_le(&buf[4u + (2u * i)]);
+                msg->samples[i] = (int16_t)pcf_get_u16_le(&buf[pos]);
+                pos += 2u;
             }
             for (size_t i = 0u; i < 3u; i++) {
-                msg->directions[i] = buf[12u + i];
+                msg->directions[i] = buf[pos];
+                pos += 1u;
             }
-            msg->code = buf[15];
+            msg->code = buf[pos];
+            pos += 1u;
 
-            *consumed = 16u;
+            *consumed = pos;
         }
     }
 

@@ -87,6 +87,7 @@ YAML (future) ──┘
 | D-072 | 2026-12-25 | The value of an enum is checked **by both pack and unpack**, before anything is written: an unexpected value gives `PCF_ERR_BAD_ENUM` for the whole message. A device that adds a value needs the others to be updated. |
 | D-073 | 2026-12-25 | Arrays are packed and unpacked with a **`for` loop**, whatever their length: the size of the code does not depend on it, and variable-length arrays can use the same form. The enums of an array are all checked before anything is written. |
 | D-074 | 2026-12-25 | The functions of the runtime for byte order and floating point are **`static inline`** in `pcf_runtime.h`, so that the compiler can avoid a call for every value: in the measures on a PC the code is faster and smaller. `pcf_runtime.c` is not generated until it has something to hold, such as the CRC routines. This replaces the split of D-036 for these functions and extends D-068. |
+| D-075 | 2026-12-26 | Pack and unpack move along the buffer with an **index in every function**, also in messages of fixed size. When a message has values to check, unpack makes **two passes**: the first only checks, the second writes the struct, which is therefore intact after an error (D-069). |
 
 ### API shape (D-031)
 
