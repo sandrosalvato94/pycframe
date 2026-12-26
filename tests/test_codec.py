@@ -13,7 +13,8 @@ from test_cgen_compiled import COMPILER
 
 from pycframe import Enum, Packet, Protocol
 from pycframe.cgen import generate_header
-from pycframe.types import EnumType, Field, StructType, u8
+from pycframe.codec import generate_source
+from pycframe.types import EnumType, Field, StructType, VarArrayType, u8
 
 EXPECTED = Path(__file__).parent / "data" / "pack_unpack"
 FILES = ["motor_proto.c", "motor_proto.h", "pcf_runtime.h"]
@@ -57,7 +58,13 @@ def motor_protocol():
     history.array_i16("samples", 4)
     history.array_enum_u8("directions", direction, 3)
     history.u8("code")
-    return Protocol("motor", [status, command, history])
+    log = Packet("log")
+    log.u32("time")
+    log.array_u8("data", 16, var_length=True)
+    mode = Enum("mode", {"IDLE": 0, "RUN": 1, "FAULT": 0x0102})
+    log.array_enum_u16("modes", mode, 300, var_length=True, endian="big")
+    log.u32("total")
+    return Protocol("motor", [status, command, history, log])
 
 
 def write_main(folder, includes, body):
@@ -128,6 +135,14 @@ def test_bytes_of_every_type(tmp_path, endian):
             fields.append((name, value))
             fields += [(f"a_{name}[{i}]", v) for i, v in enumerate((value, zero, value))]
             fields.append((f"one_{name}[0]", value))
+            getattr(packet, f"array_{type_}")(f"v_{name}", 4, var_length=True, **options)
+            wire += ["02", *on_wire, *zeros]
+            fields += [(f"v_{name}_length", "2u"), (f"v_{name}[0]", value), (f"v_{name}[1]", zero)]
+            if type_ == "u16":  # a length of two bytes has the byte order of the array
+                packet.array_u16(f"w_{name}", 300, var_length=True, **options)
+                wire += ["00", "01"] if (order or endian) == "big" else ["01", "00"]
+                wire += on_wire
+                fields += [(f"w_{name}_length", "1u"), (f"w_{name}[0]", value)]
             if type_[0] in "ui":  # the same integer as an enum
                 number = int.from_bytes(bytes.fromhex(big), signed=type_[0] == "i")
                 enum = Enum(f"e_{type_}", {"ZERO": 0, "VALUE": number})
@@ -138,7 +153,9 @@ def test_bytes_of_every_type(tmp_path, endian):
                 fields.append((f"e_{name}", constant))
                 fields += [(f"ae_{name}[0]", "0"), (f"ae_{name}[1]", constant)]
     size = len(wire)
-    Protocol("app", [packet], endian=endian).generate(tmp_path, pack_unpack=True)
+    protocol = Protocol("app", [packet], endian=endian)
+    protocol.generate(tmp_path, pack_unpack=True)
+    struct = protocol._structs[0]
     lines = [
         f"static const uint8_t wire[{size}] = {{{c_bytes(''.join(wire))}}};",
         "app_msg_t in, out;",
@@ -147,8 +164,8 @@ def test_bytes_of_every_type(tmp_path, endian):
         "memset(buf, 0xEE, sizeof buf);",
         "memset(&out, 0, sizeof out);",
         *(f"in.{name} = {value};" for name, value in fields),
-        f"CHECK(APP_MSG_MIN_SIZE == {size}u);",
-        f"CHECK(APP_MSG_MAX_SIZE == {size}u);",
+        f"CHECK(APP_MSG_MIN_SIZE == {struct.min_size}u);",
+        f"CHECK(APP_MSG_MAX_SIZE == {struct.max_size}u);",
         "CHECK(app_msg_pack(&in, buf, sizeof buf, &length) == PCF_OK);",
         f"CHECK(length == {size}u);",
         *(f"CHECK(buf[{i}] == wire[{i}]);" for i in range(size)),
@@ -299,6 +316,205 @@ def test_arrays(tmp_path):
     run_c(tmp_path)
 
 
+def test_variable_arrays(tmp_path):
+    motor_protocol().generate(tmp_path, pack_unpack=True)
+    wire = c_bytes("04030201 03 AABBCC 0002 0102 0001 0A090807")
+    body = f"""\
+    static const uint8_t wire[18] = {{{wire}}};
+    static motor_log_t in, out, old;
+    static uint8_t buf[MOTOR_LOG_MAX_SIZE];
+    uint8_t bad[18];
+    size_t length = 0u;
+    size_t i;
+
+    CHECK(MOTOR_LOG_MIN_SIZE == 11u && MOTOR_LOG_MAX_SIZE == 627u);
+    memset(&old, 0x55, sizeof old);
+    in.time = 0x01020304u;
+    in.data_length = 3u;
+    in.data[0] = 0xAAu;
+    in.data[1] = 0xBBu;
+    in.data[2] = 0xCCu;
+    in.modes_length = 2u;
+    in.modes[0] = MOTOR_MODE_FAULT;
+    in.modes[1] = MOTOR_MODE_RUN;
+    in.total = 0x0708090Au;
+
+    /* The buffer needs only the bytes of the message. */
+    CHECK(pack_exact(&in, 18u, &length, buf) == PCF_OK && length == 18u);
+    CHECK(memcmp(buf, wire, 18u) == 0);
+    out = old;
+    CHECK(unpack_exact(&out, wire, 18u, &length) == PCF_OK && length == 18u);
+    CHECK(out.time == in.time && out.total == in.total);
+    CHECK(out.data_length == 3u && out.data[0] == 0xAAu && out.data[2] == 0xCCu);
+    CHECK(out.modes_length == 2u && out.modes[0] == 0x0102u && out.modes[1] == 1u);
+    /* The elements after the length are not touched. */
+    CHECK(out.data[3] == 0x55u && out.modes[2] == 0x5555u);
+
+    /* Truncated at every byte. */
+    for (i = 0u; i < 18u; i++) {{
+        CHECK_UNPACK_ERROR(wire, i, PCF_ERR_BUF_TOO_SMALL);
+        CHECK_PACK_ERROR(i, PCF_ERR_BUF_TOO_SMALL);
+    }}
+
+    CHECK_WRONG_BYTE(4, 17u, PCF_ERR_LEN_OVERFLOW);
+    CHECK_WRONG_BYTE(4, 255u, PCF_ERR_LEN_OVERFLOW);
+    CHECK_WRONG_BYTE(4, 8u, PCF_ERR_BUF_TOO_SMALL);
+    CHECK_WRONG_BYTE(8, 0xFFu, PCF_ERR_LEN_OVERFLOW);
+    CHECK_WRONG_BYTE(9, 3u, PCF_ERR_BUF_TOO_SMALL);
+    CHECK_WRONG_BYTE(11, 3u, PCF_ERR_BAD_ENUM);
+    CHECK_WRONG_BYTE(13, 9u, PCF_ERR_BAD_ENUM);
+
+    in.data_length = 17u;
+    CHECK_PACK_ERROR(627u, PCF_ERR_LEN_OVERFLOW);
+    in.data_length = 3u;
+    in.modes_length = 301u;
+    CHECK_PACK_ERROR(627u, PCF_ERR_LEN_OVERFLOW);
+    in.modes_length = 2u;
+    in.modes[1] = 7u;
+    CHECK_PACK_ERROR(627u, PCF_ERR_BAD_ENUM);
+
+    /* A wrong enum after the length is not part of the message. */
+    in.modes_length = 1u;
+    CHECK(pack_exact(&in, 16u, &length, buf) == PCF_OK && length == 16u);
+
+    in.data_length = 0u;
+    in.modes_length = 0u;
+    CHECK(pack_exact(&in, 11u, &length, buf) == PCF_OK && length == MOTOR_LOG_MIN_SIZE);
+    CHECK(unpack_exact(&out, buf, 11u, &length) == PCF_OK && length == 11u);
+    CHECK(out.data_length == 0u && out.modes_length == 0u && out.total == in.total);
+
+    in.data_length = 16u;
+    in.modes_length = 300u;
+    for (i = 0u; i < 300u; i++) {{
+        in.modes[i] = (uint16_t)(i % 2u);
+    }}
+    CHECK_PACK_ERROR(626u, PCF_ERR_BUF_TOO_SMALL);
+    CHECK(pack_exact(&in, 627u, &length, buf) == PCF_OK && length == MOTOR_LOG_MAX_SIZE);
+    CHECK(unpack_exact(&out, buf, 627u, &length) == PCF_OK && length == 627u);
+    CHECK(out.modes[299] == 1u && out.total == in.total);
+
+    /* Random bytes, mostly small so that many messages are valid. */
+    srand(1u);
+    for (long n = 0; n < 50000; n++) {{
+        size_t size = (size_t)(rand() % 60);
+
+        for (i = 0u; i < size; i++) {{
+            buf[i] = (uint8_t)((rand() % 3 != 0) ? (rand() % 3) : rand());
+        }}
+        out = old;
+        length = 99u;
+        if (unpack_exact(&out, buf, size, &length) == PCF_OK) {{
+            size_t packed = 0u;
+            uint8_t again[60];
+
+            valid_messages++;
+            CHECK(length <= size);
+            CHECK(pack_exact(&out, length, &packed, again) == PCF_OK && packed == length);
+            CHECK(memcmp(buf, again, length) == 0);
+        }} else {{
+            CHECK(length == 99u && memcmp(&out, &old, sizeof out) == 0);
+        }}
+    }}
+    CHECK(valid_messages > 100);
+"""
+    write_main(tmp_path, LOG_HELPERS, body)
+    run_c(tmp_path)
+
+
+# Buffers of the exact size on the heap: the sanitizers of GCC see any other access.
+LOG_HELPERS = """\
+#include <stdlib.h>
+#include "motor_proto.h"
+
+static long valid_messages = 0;
+
+static pcf_status_t unpack_exact(motor_log_t *msg, const uint8_t *wire, size_t size,
+                                 size_t *consumed)
+{
+    uint8_t *copy = malloc((size > 0u) ? size : 1u);
+    pcf_status_t status;
+
+    memcpy(copy, wire, size);
+    status = motor_log_unpack(msg, copy, size, consumed);
+    free(copy);
+    return status;
+}
+
+/* PCF_ERR_GENERIC if something was written after an error. */
+static pcf_status_t pack_exact(const motor_log_t *msg, size_t size, size_t *length,
+                               uint8_t *result)
+{
+    uint8_t *copy = malloc((size > 0u) ? size : 1u);
+    pcf_status_t status;
+    size_t i;
+
+    memset(copy, 0xEE, (size > 0u) ? size : 1u);
+    status = motor_log_pack(msg, copy, size, length);
+    if (status == PCF_OK) {
+        memcpy(result, copy, *length);
+    } else {
+        for (i = 0u; i < size; i++) {
+            if (copy[i] != 0xEEu) {
+                status = PCF_ERR_GENERIC;
+            }
+        }
+    }
+    free(copy);
+    return status;
+}
+
+/* After an error the struct, the buffer and the length do not change. */
+#define CHECK_UNPACK_ERROR(bytes, size, error) \\
+    do { \\
+        out = old; \\
+        length = 99u; \\
+        CHECK(unpack_exact(&out, bytes, size, &length) == error); \\
+        CHECK(length == 99u && memcmp(&out, &old, sizeof out) == 0); \\
+    } while (0)
+
+#define CHECK_PACK_ERROR(size, error) \\
+    do { \\
+        length = 99u; \\
+        CHECK(pack_exact(&in, size, &length, buf) == error); \\
+        CHECK(length == 99u); \\
+    } while (0)
+
+#define CHECK_WRONG_BYTE(index, value, error) \\
+    do { \\
+        memcpy(bad, wire, sizeof bad); \\
+        bad[index] = value; \\
+        CHECK_UNPACK_ERROR(bad, sizeof bad, error); \\
+    } while (0)
+"""
+
+
+@pytest.mark.skipif(COMPILER is None, reason="no C compiler (gcc or clang) on the PATH")
+def test_largest_length_of_its_type(tmp_path):
+    # A check that is always false is a warning, here an error.
+    packet = Packet("msg")
+    packet.array_u8("a", 255, var_length=True)
+    packet.array_u16("b", 65535, var_length=True)
+    Protocol("app", [packet]).generate(tmp_path, pack_unpack=True)
+    source = (tmp_path / "app_proto.c").read_text(encoding="utf-8")
+    assert "PCF_ERR_LEN_OVERFLOW" not in source
+    command = [COMPILER, *FLAGS, "-fsyntax-only", "app_proto.c"]
+    result = subprocess.run(command, check=False, cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        [Field("n", u8), Field("x", u8), Field("a", VarArrayType(u8, "n", 4))],
+        [Field("n", u8), Field("a", VarArrayType(u8, "n", 4, "bytes"))],
+    ],
+)
+def test_lengths_of_the_model_not_supported(fields):
+    # Packet never describes them, the internal model can.
+    with pytest.raises(ValueError, match="field 'a': pack/unpack needs the length in elements"):
+        generate_source("app", [StructType("msg", fields)], "little")
+
+
 def test_every_function_has_one_return(tmp_path):
     motor_protocol().generate(tmp_path, pack_unpack=True)
     for name in ("motor_proto.c", "pcf_runtime.h"):
@@ -318,18 +534,17 @@ def test_only_the_header_by_default(tmp_path):
 @pytest.mark.parametrize(
     "add",
     [
-        lambda p: p.array_u8("a", 2, var_length=True),
-        lambda p: p.array_enum_u8("a", Enum("mode", {"IDLE": 0}), 2, var_length=True),
         lambda p: p.bitfield_u8("a").reserved(8),
         lambda p: p.struct("a", new_item()),
         lambda p: p.array_struct("a", new_item(), 2),
+        lambda p: p.array_struct("a", new_item(), 2, var_length=True),
     ],
 )
 def test_other_types_are_not_supported_yet(tmp_path, add):
     packet = Packet("msg")
     packet.u8("first")
     add(packet)
-    with pytest.raises(ValueError, match="field 'a.*only base types, enums and their arrays"):
+    with pytest.raises(ValueError, match="field 'a'.*only base types, enums and their arrays"):
         Protocol("app", [packet]).generate(tmp_path / "output", pack_unpack=True)
     assert not (tmp_path / "output").exists()
 

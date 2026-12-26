@@ -6,8 +6,7 @@ get a C99 header with the matching types and constants.
 
 > **Status:** early development, no release yet. PyCFrame generates the header
 > with the data types. Functions to pack and unpack the messages are generated
-> only for messages made of base types, enums and their arrays of fixed length.
-> The API may change.
+> only for messages made of base types, enums and their arrays. The API may change.
 
 ## Why use it
 
@@ -186,8 +185,8 @@ status.bool8("ready")
 Protocol("motor", [status]).generate(pack_unpack=True)
 ```
 
-For now the messages can contain only base types, enums and their arrays of fixed
-length: variable-length arrays, bitfields and nested packets are an error. In C:
+For now the messages can contain only base types, enums and their arrays:
+bitfields and nested packets are an error. In C:
 
 ```c
 motor_status_t status = { 1500u, true };
@@ -202,7 +201,12 @@ if (motor_status_pack(&status, buf, sizeof buf, &length) == PCF_OK) {
 `motor_status_unpack(&status, buf, length, &consumed)` does the opposite. In a
 `bool8` every byte other than 0 is `true`. An enum with a value that is not one of
 its own is refused by both functions, with `PCF_ERR_BAD_ENUM`. After an error
-nothing has been written.
+nothing has been written: neither the struct nor the buffer.
+
+Of a variable-length array only the valid elements are on the wire, and the buffer
+needs only the bytes of the message; `MOTOR_STATUS_MAX_SIZE` is always enough. A
+length above the maximum gives `PCF_ERR_LEN_OVERFLOW`. On unpack, the elements after
+the received length keep their old value.
 
 The folder also contains `motor_proto.c`, to be compiled with the firmware, and
 `pcf_runtime.h`, which is the same for all the protocols.

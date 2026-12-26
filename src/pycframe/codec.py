@@ -6,7 +6,7 @@ from importlib.resources import files
 from typing import Literal
 
 from pycframe.cgen import _INDENT, _enum_constant, _signatures, _size_macros
-from pycframe.types import ArrayType, BaseType, EnumType, Kind, StructType
+from pycframe.types import ArrayType, BaseType, EnumType, Kind, StructType, VarArrayType
 
 RUNTIME = "pcf_runtime.h"
 
@@ -43,6 +43,7 @@ class _Value:
     type_: BaseType | EnumType
     order: str  # "le" or "be"
     length: int | None  # number of elements, None if it is not an array
+    counter: "_Value | None" = None  # length on the wire: ``length`` is then the maximum
 
     @property
     def is_enum(self) -> bool:
@@ -70,22 +71,42 @@ class _Value:
 
     def each(self, lines: Sequence[str]) -> list[str]:
         """Return the lines, repeated for each element of an array."""
-        return list(lines) if self.length is None else _for(f"{self.length}u", lines)
+        if self.length is None:
+            return list(lines)
+        return _for(self.counter.member if self.counter else f"{self.length}u", lines)
+
+    def total_size(self, length: str) -> str:
+        """Return the C expression of the bytes taken by ``length`` elements."""
+        size = self.type_.size
+        return length if size == 1 else f"{size}u * {length}"
+
+    @property
+    def can_overflow(self) -> bool:
+        """Tell if the length on the wire can be larger than the maximum."""
+        # Otherwise the check would always be false, which compilers warn about.
+        return self.length < self.counter.type_.max_value
 
 
 def _values(message: StructType, endian: str) -> list[_Value]:
     values: list[_Value] = []
     for field in message.fields:
         type_, length = field.type, None
+        label = f"message {message.name!r}, field {field.name!r}"
+        counter = None
         if isinstance(type_, ArrayType):
             type_, length = type_.element, type_.length
+        elif isinstance(type_, VarArrayType):
+            if type_.count_unit != "elements" or type_.count != values[-1].name:
+                raise ValueError(
+                    f"{label}: pack/unpack needs the length in elements, in the field before"
+                )
+            type_, length, counter = type_.element, type_.max_length, values[-1]
         if not isinstance(type_, (BaseType, EnumType)):
             raise ValueError(
-                f"message {message.name!r}, field {field.name!r}: pack/unpack supports "
-                "only base types, enums and their arrays of fixed length for now"
+                f"{label}: pack/unpack supports only base types, enums and their arrays for now"
             )
         order = "le" if (field.endian or endian) == "little" else "be"
-        values.append(_Value(field.name, type_, order, length))
+        values.append(_Value(field.name, type_, order, length, counter))
     return values
 
 
@@ -120,7 +141,15 @@ def _enum_checks(protocol: str, values: Sequence[_Value]) -> Iterator[str]:
 
 def _pack(protocol: str, message: StructType, values: Sequence[_Value]) -> str:
     # Each check is a wrong condition with its error. They all come before the first write.
-    checks = [(f"buf_len < {_size_macros(protocol, message)[1]}", "PCF_ERR_BUF_TOO_SMALL")]
+    min_size, max_size = _size_macros(protocol, message)
+    arrays = [value for value in values if value.counter]
+    checks = [
+        (f"{array.counter.member} > {array.length}u", "PCF_ERR_LEN_OVERFLOW")
+        for array in arrays
+        if array.can_overflow
+    ]
+    needed = f"({_needed(min_size, arrays)})" if arrays else max_size
+    checks.append((f"buf_len < {needed}", "PCF_ERR_BUF_TOO_SMALL"))
     # The enums of the arrays need loops, which cannot be conditions.
     loops = []
     for value in values:
@@ -138,10 +167,21 @@ def _pack(protocol: str, message: StructType, values: Sequence[_Value]) -> str:
     return _function(signature, "out_len", checks, ["size_t pos = 0u;", "", *writes])
 
 
+def _needed(min_size: str, arrays: Sequence[_Value]) -> str:
+    """Return the C expression of the size of a message with variable-length arrays."""
+    sizes = [array.total_size(f"(size_t){array.counter.member}") for array in arrays]
+    terms = [size if array.type_.size == 1 else f"({size})" for array, size in zip(arrays, sizes)]
+    # Aligned with the parenthesis of the condition, one array for each line.
+    return f"{min_size} + " + f" +\n{' ' * 26}".join(terms)
+
+
 def _unpack(protocol: str, message: StructType, values: Sequence[_Value]) -> str:
     checks = [(f"buf_len < {_size_macros(protocol, message)[0]}", "PCF_ERR_BUF_TOO_SMALL")]
     reads = [line for value in values for line in value.unpack()] + ["", "*consumed = pos;"]
     body = ["size_t pos = 0u;", ""]
+    if any(value.counter for value in values):
+        min_size = _size_macros(protocol, message)[0]
+        body[1:1] = [f"size_t needed = {min_size};", "size_t length;"]
     first_pass = _first_pass(protocol, values)
     if first_pass:
         body += ["/* First pass: checks only. */", *first_pass, ""]
@@ -155,24 +195,56 @@ def _unpack(protocol: str, message: StructType, values: Sequence[_Value]) -> str
 
 def _first_pass(protocol: str, values: Sequence[_Value]) -> list[str]:
     """Return the statements that check the message without writing the struct."""
+    blocks: list[list[str]] = []
     lines: list[str] = []
     skipped = 0  # bytes that need no check
 
-    for value in values:
-        if not value.is_enum:
-            skipped += value.type_.size * (value.length or 1)
-            continue
+    def move() -> None:
+        nonlocal skipped
         if skipped:
             lines.append(f"pos += {skipped}u;")
-            skipped = 0
-        wrong = f"!{_is_valid(protocol, value.type_)}({value.read})"
-        check = _if(wrong, ["status = PCF_ERR_BAD_ENUM;"])
-        if value.length is None:
-            lines += check
-            skipped = value.type_.size
+        skipped = 0
+
+    for value in values:
+        wrong = f"!{_is_valid(protocol, value.type_)}({value.read})" if value.is_enum else ""
+        check = _if(wrong, ["status = PCF_ERR_BAD_ENUM;"]) if wrong else []
+        if value.counter:
+            skipped -= value.counter.type_.size  # just added: here it is read
+            move()
+            lines += _length_checks(value, check)
+            # What follows is reached only if the length is valid.
+            blocks.append(lines)
+            lines = []
+        elif not value.is_enum:
+            skipped += value.type_.size * (value.length or 1)
         else:
-            lines += value.each([*check, value.advance])
-    return lines
+            move()
+            if value.length is None:
+                lines += check
+                skipped = value.type_.size
+            else:
+                lines += value.each([*check, value.advance])
+    if lines:
+        blocks.append(lines)
+    guarded = [line for block in blocks[1:] for line in _if("status == PCF_OK", block)]
+    return [*blocks[0], *guarded] if blocks else []
+
+
+def _length_checks(array: _Value, check: Sequence[str]) -> list[str]:
+    """Return the statements that read and check the length of an array, then skip it."""
+    if check:
+        skip = _for("length", [*check, array.advance])
+    else:
+        skip = [f"pos += {array.total_size('length')};"]
+    branches = [("buf_len < needed", ["status = PCF_ERR_BUF_TOO_SMALL;"])]
+    if array.can_overflow:
+        branches.insert(0, (f"length > {array.length}u", ["status = PCF_ERR_LEN_OVERFLOW;"]))
+    return [
+        f"length = {array.counter.read};",
+        array.counter.advance,
+        f"needed += {array.total_size('length')};",
+        *_if_chain(branches, skip),
+    ]
 
 
 def _indented(lines: Sequence[str]) -> list[str]:

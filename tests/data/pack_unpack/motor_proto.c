@@ -36,6 +36,24 @@ static bool motor_fault_is_valid(int16_t value)
     return valid;
 }
 
+static bool motor_mode_is_valid(uint16_t value)
+{
+    bool valid;
+
+    switch (value) {
+    case MOTOR_MODE_IDLE:
+    case MOTOR_MODE_RUN:
+    case MOTOR_MODE_FAULT:
+        valid = true;
+        break;
+    default:
+        valid = false;
+        break;
+    }
+
+    return valid;
+}
+
 pcf_status_t motor_status_pack(const motor_status_t *msg,
                                uint8_t *buf, size_t buf_len, size_t *out_len)
 {
@@ -254,6 +272,125 @@ pcf_status_t motor_history_unpack(motor_history_t *msg,
             }
             msg->code = buf[pos];
             pos += 1u;
+
+            *consumed = pos;
+        }
+    }
+
+    return status;
+}
+
+pcf_status_t motor_log_pack(const motor_log_t *msg,
+                            uint8_t *buf, size_t buf_len, size_t *out_len)
+{
+    pcf_status_t status = PCF_OK;
+
+    if ((msg == NULL) || (buf == NULL) || (out_len == NULL)) {
+        status = PCF_ERR_NULL_PTR;
+    } else if (msg->data_length > 16u) {
+        status = PCF_ERR_LEN_OVERFLOW;
+    } else if (msg->modes_length > 300u) {
+        status = PCF_ERR_LEN_OVERFLOW;
+    } else if (buf_len < (MOTOR_LOG_MIN_SIZE + (size_t)msg->data_length +
+                          (2u * (size_t)msg->modes_length))) {
+        status = PCF_ERR_BUF_TOO_SMALL;
+    } else {
+        size_t pos = 0u;
+
+        for (size_t i = 0u; i < msg->modes_length; i++) {
+            if (!motor_mode_is_valid(msg->modes[i])) {
+                status = PCF_ERR_BAD_ENUM;
+            }
+        }
+
+        if (status == PCF_OK) {
+            pcf_put_u32_le(&buf[pos], msg->time);
+            pos += 4u;
+            buf[pos] = msg->data_length;
+            pos += 1u;
+            for (size_t i = 0u; i < msg->data_length; i++) {
+                buf[pos] = msg->data[i];
+                pos += 1u;
+            }
+            pcf_put_u16_be(&buf[pos], msg->modes_length);
+            pos += 2u;
+            for (size_t i = 0u; i < msg->modes_length; i++) {
+                pcf_put_u16_be(&buf[pos], msg->modes[i]);
+                pos += 2u;
+            }
+            pcf_put_u32_le(&buf[pos], msg->total);
+            pos += 4u;
+
+            *out_len = pos;
+        }
+    }
+
+    return status;
+}
+
+pcf_status_t motor_log_unpack(motor_log_t *msg,
+                              const uint8_t *buf, size_t buf_len, size_t *consumed)
+{
+    pcf_status_t status = PCF_OK;
+
+    if ((msg == NULL) || (buf == NULL) || (consumed == NULL)) {
+        status = PCF_ERR_NULL_PTR;
+    } else if (buf_len < MOTOR_LOG_MIN_SIZE) {
+        status = PCF_ERR_BUF_TOO_SMALL;
+    } else {
+        size_t pos = 0u;
+        size_t needed = MOTOR_LOG_MIN_SIZE;
+        size_t length;
+
+        /* First pass: checks only. */
+        pos += 4u;
+        length = buf[pos];
+        pos += 1u;
+        needed += length;
+        if (length > 16u) {
+            status = PCF_ERR_LEN_OVERFLOW;
+        } else if (buf_len < needed) {
+            status = PCF_ERR_BUF_TOO_SMALL;
+        } else {
+            pos += length;
+        }
+        if (status == PCF_OK) {
+            length = pcf_get_u16_be(&buf[pos]);
+            pos += 2u;
+            needed += 2u * length;
+            if (length > 300u) {
+                status = PCF_ERR_LEN_OVERFLOW;
+            } else if (buf_len < needed) {
+                status = PCF_ERR_BUF_TOO_SMALL;
+            } else {
+                for (size_t i = 0u; i < length; i++) {
+                    if (!motor_mode_is_valid(pcf_get_u16_be(&buf[pos]))) {
+                        status = PCF_ERR_BAD_ENUM;
+                    }
+                    pos += 2u;
+                }
+            }
+        }
+
+        /* Second pass: the message is valid. */
+        if (status == PCF_OK) {
+            pos = 0u;
+            msg->time = pcf_get_u32_le(&buf[pos]);
+            pos += 4u;
+            msg->data_length = buf[pos];
+            pos += 1u;
+            for (size_t i = 0u; i < msg->data_length; i++) {
+                msg->data[i] = buf[pos];
+                pos += 1u;
+            }
+            msg->modes_length = pcf_get_u16_be(&buf[pos]);
+            pos += 2u;
+            for (size_t i = 0u; i < msg->modes_length; i++) {
+                msg->modes[i] = pcf_get_u16_be(&buf[pos]);
+                pos += 2u;
+            }
+            msg->total = pcf_get_u32_le(&buf[pos]);
+            pos += 4u;
 
             *consumed = pos;
         }
