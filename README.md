@@ -87,6 +87,24 @@ right before the array.
 A packet is complete as soon as it is used, in a `Protocol` or inside another
 packet: fields cannot be added to it any more.
 
+### Constants
+
+An integer with `const` has always the same value, such as a synchronization byte:
+
+```python
+from pycframe import Packet, Protocol
+
+hello = Packet("hello")
+hello.u8("sync", const=0xAA)
+hello.u32("serial")
+
+Protocol("motor", [hello]).generate()
+```
+
+The header has a constant for it, here `MOTOR_HELLO_SYNC`, and the field is also a
+member of the struct. The functions that [pack and unpack](#pack-and-unpack) the
+message refuse any other value.
+
 ### Enums
 
 An `Enum` is defined once and used by any number of fields, with one method for
@@ -202,6 +220,9 @@ if (motor_status_pack(&status, buf, sizeof buf, &length) == PCF_OK) {
 `bool8` every byte other than 0 is `true`. An enum with a value that is not one of
 its own is refused by both functions, with `PCF_ERR_BAD_ENUM`. After an error
 nothing has been written: neither the struct nor the buffer.
+
+A field with `const` that has another value is refused by both functions, with
+`PCF_ERR_BAD_CONST`.
 
 A group of a bitfield with a value too large for its bits is refused by pack, with
 `PCF_ERR_BAD_BITS`. Reserved bits are ignored on unpack.

@@ -650,3 +650,107 @@ pcf_status_t motor_survey_unpack(motor_survey_t *msg,
 
     return status;
 }
+
+pcf_status_t motor_hello_pack(const motor_hello_t *msg,
+                              uint8_t *buf, size_t buf_len, size_t *out_len)
+{
+    pcf_status_t status = PCF_OK;
+
+    if ((msg == NULL) || (buf == NULL) || (out_len == NULL)) {
+        status = PCF_ERR_NULL_PTR;
+    } else if (buf_len < MOTOR_HELLO_MAX_SIZE) {
+        status = PCF_ERR_BUF_TOO_SMALL;
+    } else if (msg->sync != MOTOR_HELLO_SYNC) {
+        status = PCF_ERR_BAD_CONST;
+    } else if (msg->version != MOTOR_HELLO_VERSION) {
+        status = PCF_ERR_BAD_CONST;
+    } else if (msg->offset != MOTOR_HELLO_OFFSET) {
+        status = PCF_ERR_BAD_CONST;
+    } else {
+        size_t pos = 0u;
+
+        for (size_t i = 0u; i < 2u; i++) {
+            if (msg->markers[i].tag != MOTOR_MARKER_TAG) {
+                status = PCF_ERR_BAD_CONST;
+            }
+        }
+
+        if (status == PCF_OK) {
+            buf[pos] = msg->sync;
+            pos += 1u;
+            pcf_put_u16_be(&buf[pos], msg->version);
+            pos += 2u;
+            pcf_put_u16_le(&buf[pos], (uint16_t)msg->offset);
+            pos += 2u;
+            pcf_put_u32_le(&buf[pos], msg->serial);
+            pos += 4u;
+            for (size_t i = 0u; i < 2u; i++) {
+                buf[pos] = msg->markers[i].tag;
+                pos += 1u;
+                buf[pos] = msg->markers[i].number;
+                pos += 1u;
+            }
+
+            *out_len = pos;
+        }
+    }
+
+    return status;
+}
+
+pcf_status_t motor_hello_unpack(motor_hello_t *msg,
+                                const uint8_t *buf, size_t buf_len, size_t *consumed)
+{
+    pcf_status_t status = PCF_OK;
+
+    if ((msg == NULL) || (buf == NULL) || (consumed == NULL)) {
+        status = PCF_ERR_NULL_PTR;
+    } else if (buf_len < MOTOR_HELLO_MIN_SIZE) {
+        status = PCF_ERR_BUF_TOO_SMALL;
+    } else {
+        size_t pos = 0u;
+
+        /* First pass: checks only. */
+        if (buf[pos] != MOTOR_HELLO_SYNC) {
+            status = PCF_ERR_BAD_CONST;
+        }
+        pos += 1u;
+        if (pcf_get_u16_be(&buf[pos]) != MOTOR_HELLO_VERSION) {
+            status = PCF_ERR_BAD_CONST;
+        }
+        pos += 2u;
+        if ((int16_t)pcf_get_u16_le(&buf[pos]) != MOTOR_HELLO_OFFSET) {
+            status = PCF_ERR_BAD_CONST;
+        }
+        pos += 6u;
+        for (size_t i = 0u; i < 2u; i++) {
+            if (buf[pos] != MOTOR_MARKER_TAG) {
+                status = PCF_ERR_BAD_CONST;
+            }
+            pos += 2u;
+        }
+
+        /* Second pass: the message is valid. */
+        if (status == PCF_OK) {
+            pos = 0u;
+            msg->sync = buf[pos];
+            pos += 1u;
+            msg->version = pcf_get_u16_be(&buf[pos]);
+            pos += 2u;
+            msg->offset = (int16_t)pcf_get_u16_le(&buf[pos]);
+            pos += 2u;
+            msg->serial = pcf_get_u32_le(&buf[pos]);
+            pos += 4u;
+            for (size_t i = 0u; i < 2u; i++) {
+                msg->markers[i].tag = buf[pos];
+                pos += 1u;
+                msg->markers[i].number = buf[pos];
+                pos += 1u;
+            }
+
+            *consumed = pos;
+        }
+    }
+
+    return status;
+}

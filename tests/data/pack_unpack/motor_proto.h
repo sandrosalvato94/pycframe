@@ -22,6 +22,12 @@
 #define MOTOR_UNIT_VOLT ((uint8_t)0u)
 #define MOTOR_UNIT_AMPERE ((uint8_t)1u)
 
+#define MOTOR_MARKER_TAG ((uint8_t)90u)
+
+#define MOTOR_HELLO_SYNC ((uint8_t)170u)
+#define MOTOR_HELLO_VERSION ((uint16_t)258u)
+#define MOTOR_HELLO_OFFSET ((int16_t)-300)
+
 typedef struct {
     uint32_t rpm;
     uint16_t legacy_id;
@@ -80,6 +86,19 @@ typedef struct {
     uint8_t code;
 } motor_survey_t;
 
+typedef struct {
+    uint8_t tag;
+    uint8_t number;
+} motor_marker_t;
+
+typedef struct {
+    uint8_t sync;
+    uint16_t version;
+    int16_t offset;
+    uint32_t serial;
+    motor_marker_t markers[2];
+} motor_hello_t;
+
 #define MOTOR_STATUS_MIN_SIZE (23u)
 #define MOTOR_STATUS_MAX_SIZE (23u)
 
@@ -127,5 +146,13 @@ pcf_status_t motor_survey_pack(const motor_survey_t *msg,
                                uint8_t *buf, size_t buf_len, size_t *out_len);
 pcf_status_t motor_survey_unpack(motor_survey_t *msg,
                                  const uint8_t *buf, size_t buf_len, size_t *consumed);
+
+#define MOTOR_HELLO_MIN_SIZE (13u)
+#define MOTOR_HELLO_MAX_SIZE (13u)
+
+pcf_status_t motor_hello_pack(const motor_hello_t *msg,
+                              uint8_t *buf, size_t buf_len, size_t *out_len);
+pcf_status_t motor_hello_unpack(motor_hello_t *msg,
+                                const uint8_t *buf, size_t buf_len, size_t *consumed);
 
 #endif /* MOTOR_PROTO_H */

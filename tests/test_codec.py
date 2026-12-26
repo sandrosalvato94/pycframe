@@ -84,7 +84,16 @@ def motor_protocol():
     survey.struct("last", reading)
     survey.array_struct("log", reading, 4, var_length=True)
     survey.u8("code")
-    return Protocol("motor", [status, command, history, log, report, survey])
+    marker = Packet("marker")
+    marker.u8("tag", const=0x5A)
+    marker.u8("number")
+    hello = Packet("hello")
+    hello.u8("sync", const=0xAA)
+    hello.u16("version", const=0x0102, endian="big")
+    hello.i16("offset", const=-300)
+    hello.u32("serial")
+    hello.array_struct("markers", marker, 2)
+    return Protocol("motor", [status, command, history, log, report, survey, hello])
 
 
 def write_main(folder, includes, body):
@@ -752,6 +761,77 @@ def test_three_levels_of_arrays(tmp_path):
     run_c(tmp_path)
 
 
+def test_constants(tmp_path):
+    # Every integer type in both byte orders, then constants inside arrays of structs.
+    packet = Packet("msg")
+    wire, names = [], []
+    for order in ("little", "big"):
+        for type_, _, big in VALUES:
+            if type_[0] not in "ui":
+                continue
+            name = f"{type_}_{order}"
+            number = int.from_bytes(bytes.fromhex(big), signed=type_[0] == "i")
+            options = {} if type_.endswith("8") else {"endian": order}
+            getattr(packet, type_)(name, const=number, **options)
+            names.append((name, f"APP_MSG_{name.upper()}"))
+            wire += big.split() if order == "big" else big.split()[::-1]
+    constants = len(wire)
+    item = Packet("item")
+    item.u8("x")
+    item.u8("mark", const=0x5A)
+    packet.array_struct("fixed", item, 2)
+    packet.array_struct("variable", item, 3, var_length=True)
+    for array in ("fixed", "variable"):
+        names += [(f"{array}[{i}].mark", "APP_ITEM_MARK") for i in (0, 1)]
+    wire += "01 5A 02 5A 02 03 5A 04 5A".split()
+    size = len(wire)
+    Protocol("app", [packet]).generate(tmp_path, pack_unpack=True)
+    values = [(value, big) for type_, value, big in VALUES if type_[0] in "ui"]
+    lines = [
+        f"static const uint8_t wire[{size}] = {{{c_bytes(''.join(wire))}}};",
+        "static app_msg_t good, in, out, old;",
+        "static uint8_t buf[APP_MSG_MAX_SIZE];",
+        f"uint8_t bad[{size}];",
+        "size_t length = 0u;",
+        "size_t i;",
+        "memset(&old, 0x55, sizeof old);",
+        *(f"good.{name} = {macro};" for name, macro in names),
+        "good.fixed[0].x = 1u; good.fixed[1].x = 2u; good.variable_length = 2u;",
+        "good.variable[0].x = 3u; good.variable[1].x = 4u;",
+        *(
+            f"CHECK({macro} == {value});"
+            for (_, macro), (value, _) in zip(names[: 2 * len(values)], values * 2)
+        ),
+        "in = good;",
+        f"CHECK(pack_exact(&in, {size}u, &length, buf) == PCF_OK && length == {size}u);",
+        *(f"CHECK(buf[{i}] == wire[{i}]);" for i in range(size)),
+        "out = old;",
+        f"CHECK(unpack_exact(&out, wire, {size}u, &length) == PCF_OK && length == {size}u);",
+        *(f"CHECK(out.{name} == {macro});" for name, macro in names),
+        # A wrong bit in each byte of the constants, on the wire.
+        f"for (i = 0u; i < {constants}u; i++) {{",
+        "    CHECK_WRONG_BYTE(i, (uint8_t)(wire[i] ^ 0x01u), PCF_ERR_BAD_CONST);",
+        "}",
+        *(f"CHECK_WRONG_BYTE({size - i}, 0x5Bu, PCF_ERR_BAD_CONST);" for i in (1, 3, 6, 8)),
+    ]
+    for name, macro in names:
+        lines += [
+            "in = good;",
+            f"in.{name} = 0;",
+            f"CHECK(in.{name} != {macro});",
+            f"CHECK_PACK_ERROR({size}u, PCF_ERR_BAD_CONST);",
+        ]
+    lines += [
+        "in = good; in.variable[2].mark = 0u; /* after the length */",
+        f"CHECK(pack_exact(&in, {size}u, &length, buf) == PCF_OK);",
+        f"CHECK_PACK_ERROR({size - 1}u, PCF_ERR_BUF_TOO_SMALL);",
+        "CHECK(valid_messages == 0);",
+    ]
+    helpers = exact_helpers("app_msg").replace("motor_proto.h", "app_proto.h")
+    write_main(tmp_path, helpers, "\n".join(f"    {line}" for line in lines))
+    run_c(tmp_path)
+
+
 def test_too_many_nested_arrays(tmp_path):
     packets = [Packet(name) for name in ("a", "b", "c", "d")]
     packets[0].array_u8("bytes", 2)
@@ -822,6 +902,11 @@ def test_wrong_pack_unpack(tmp_path):
     [
         ("PCF", Field("a", u8), "protocol name 'PCF' is reserved for the runtime"),
         ("app", Field("NULL", u8), "member name 'NULL' is a C macro"),
+        (
+            "app",
+            Field("min_size", u8, const=1),
+            "size of message 'status' and field 'min_size' of struct 'status' give the same",
+        ),
         (
             "app",
             Field("a", EnumType("status", u8, {"MIN_SIZE": 0})),

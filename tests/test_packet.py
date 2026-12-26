@@ -562,3 +562,55 @@ def test_packets_that_differ_only_in_endian_are_different():
     outer.struct("y", second)
     with pytest.raises(ValueError, match="two different packets have the same name 'item'"):
         Protocol("app", [outer])
+
+
+@pytest.mark.parametrize("name", INTEGERS)
+def test_every_integer_type_can_be_constant(name):
+    type_ = getattr(types, name)
+    for value in (type_.min_value, type_.max_value, 0):
+        packet = Packet("msg")
+        getattr(packet, name)("sync", const=value)
+        assert fields_of(packet) == (Field("sync", type_, const=value),)
+
+
+def test_constants_in_the_header():
+    item, packet = Packet("item"), Packet("msg")
+    item.i16("mark", const=-300)
+    packet.u8("sync", const=0xAA)
+    packet.u8("Sync2", const=0)
+    packet.struct("item", item)
+    header = header_of(packet)
+    assert "#define APP_ITEM_MARK ((int16_t)-300)\n\n" in header
+    assert "#define APP_MSG_SYNC ((uint8_t)170u)\n" in header
+    assert "#define APP_MSG_SYNC2 ((uint8_t)0u)\n" in header
+    assert "    uint8_t sync;\n    uint8_t Sync2;\n" in header
+
+
+@pytest.mark.parametrize(
+    ("add", "message"),
+    [
+        (lambda p: p.u8("a", const=300), "const 300 does not fit in u8"),
+        (lambda p: p.u16("a", const=-1), "const -1 does not fit in u16"),
+        (lambda p: p.i8("a", const=128), "const 128 does not fit in i8"),
+        (lambda p: p.u8("a", const="0xAA"), "const '0xAA' is not an integer"),
+        (lambda p: p.u8("a", const=True), "const True is not an integer"),
+        (lambda p: p.u8("a", const=1.0), "const 1.0 is not an integer"),
+    ],
+)
+def test_wrong_constants(add, message):
+    with pytest.raises(ValueError, match=f"^packet 'msg', field 'a': {message}$"):
+        add(Packet("msg"))
+
+
+@pytest.mark.parametrize("method", ["f32", "f64", "bool8", "array_u8", "enum_u8", "bitfield_u8"])
+def test_only_integers_can_be_constant(method):
+    with pytest.raises(TypeError, match="unexpected keyword argument 'const'"):
+        getattr(Packet("msg"), method)("a", const=1)
+
+
+def test_constants_that_give_the_same_name():
+    packet = Packet("msg")
+    packet.u8("sync", const=1)
+    packet.u8("SYNC", const=2)
+    with pytest.raises(ValueError, match="give the same C constant APP_MSG_SYNC"):
+        header_of(packet)
