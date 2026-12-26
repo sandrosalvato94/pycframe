@@ -111,8 +111,9 @@ Documentation, code comments and commit messages are written in English.
 
 - Development on Python 3.13; the minimum supported version is 3.11. Syntax and
   standard library modules introduced after 3.11 are not used.
-- `venv` and `pip` with `pyproject.toml`. No uv, Poetry or Hatch. The virtual
-  environment is in `.venv`.
+- `venv` and `pip` with `pyproject.toml`. No uv, Poetry or Hatch. On the Windows
+  development machine the virtual environment is in WSL, in `~/pycframe/venv`
+  (see section 8).
 - Build backend: setuptools, with `setuptools>=77` (a minimum, not an exact pin).
 - `src/` layout: `src/pycframe/`, `tests/`, `docs/`, `scripts/`,
   `pyproject.toml`. Repository, distribution and package share the same name.
@@ -120,15 +121,9 @@ Documentation, code comments and commit messages are written in English.
   run against the installed package.
 - Development dependencies are in `requirements-dev.txt`, with exact versions
   (`==`).
-- Tests use pytest and are run with:
-
-  ```powershell
-  .venv\Scripts\python scripts\run_tests.py
-  ```
-
-  The script deletes `build/` (setuptools reuses it and would reinstall modules
-  removed from `src/`), reinstalls the package and runs pytest, passing its
-  arguments on.
+- Tests use pytest and are run by `scripts/run_tests.py`. The script deletes
+  `build/` (setuptools reuses it and would reinstall modules removed from `src/`),
+  reinstalls the package and runs pytest, passing its arguments on.
 - One test checks that `pycframe.__version__` matches the version in
   `pyproject.toml`, read with `tomllib`.
 
@@ -140,15 +135,16 @@ Documentation, code comments and commit messages are written in English.
 - `pytest-cov` shows line and branch coverage, and what was not executed, at
   every run. There is no minimum threshold.
 - `scripts/check.py` runs the linter, the format check and the tests, and never
-  modifies files. It is run before every merge into `develop`:
+  modifies files. It is run before every merge into `develop`, inside WSL:
 
   ```powershell
-  .venv\Scripts\python scripts\check.py
+  wsl -e bash scripts/check.sh
   ```
 
-- Ruff runs only in CI, because it is a native executable (see section 10).
-  Locally `check.py` skips linter and format check; in CI it shows the changes
-  to make, which are applied by hand in a new `feature/*` branch.
+  `scripts/check.sh` copies the project to `~/pycframe/work`, in the Linux file
+  system, and runs `check.py` there with Python 3.13 for Linux. The repository on
+  Windows is only read. CI runs the same `check.py`.
+- Ruff only shows the changes to make, which are applied by hand.
 
 ## 9. Continuous integration
 
@@ -161,13 +157,17 @@ Documentation, code comments and commit messages are written in English.
 
 ## 10. Windows
 
-- `python` in the PATH opens the Microsoft Store alias: the launcher `py -3.13`
-  is used instead.
-- Newly created executables are never started on the development machine: the
-  antivirus sandbox can cause a blue screen. This covers the commands in
-  `.venv\Scripts` and freshly compiled programs. The form
-  `.venv\Scripts\python -m <module>` is used instead. If a new executable is
-  really needed, the maintainer is asked first.
+- Python for Windows is **never started from tools that run their commands in a
+  sandbox**, such as coding assistants: no `python`, `py`, `pip`, `pytest` or
+  commands in `.venv\Scripts`. On Windows 10 this can crash the machine with the
+  error 0x50 in `bindflt.sys`, the driver used by the sandbox: it was the cause of
+  five blue screens in December 2026. The checks run inside WSL (see section 8).
+- If WSL does not start or stops answering, the work stops there: Python for
+  Windows is not a fallback.
+- From a normal terminal, outside those tools, `scripts\check.py` can be started by
+  hand to try Python and GCC for Windows. `python` in the PATH opens the Microsoft
+  Store alias: the launcher `py -3.13` is used instead.
+- The generated C is run inside WSL or in CI, not as a new Windows executable.
 
 ## 11. README
 

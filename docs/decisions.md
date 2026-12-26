@@ -155,6 +155,7 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 | D-055 | 2026-12-25 | `scripts/check.py` runs linter, format check and tests, never modifies files and runs every check even if one fails. |
 | D-056 | 2026-12-25 | Continuous integration: **GitHub Actions** runs `scripts/check.py` at every push to `develop` and `main`, on Ubuntu and Windows, with Python 3.11 and 3.13. Every combination runs to the end, even if another one fails. |
 | D-057 | 2026-12-25 | An invalid description always raises `ValueError`, even when a value has the wrong type, so that users handle one exception only. The Ruff rule `TRY004`, which asks for `TypeError`, is excluded. This extends D-053. |
+| D-081 | 2026-12-26 | On the Windows development machine every check (Ruff, installation, tests) runs **inside WSL, with Python 3.13 for Linux**: `wsl -e bash scripts/check.sh` runs `scripts/check.py` on a copy of the project in the Linux file system. Python for Windows, started from a tool that runs its commands in a sandbox, can crash Windows 10 (0x50 in `bindflt.sys`); newly created executables and the antivirus were not the cause. Windows is still covered by CI. This replaces the part of D-053 that runs Ruff only in CI, and extends D-055 and D-067. |
 | D-058 | 2026-12-25 | The package description in `pyproject.toml` states only what PyCFrame does today: the C99 data types. It will be updated when pack/unpack is generated. |
 
 ## 6. Deferred

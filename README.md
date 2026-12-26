@@ -255,30 +255,28 @@ The design decisions are recorded in [docs/decisions.md](docs/decisions.md).
 
 ## Development
 
-On Windows, with Python 3.13:
+The checks run on Linux. On Windows they run inside WSL, which needs Python 3.13 with
+`venv`, `rsync` and GCC:
 
 ```powershell
 git clone https://github.com/sandrosalvato94/pycframe.git
 cd pycframe
-py -3.13 -m venv .venv
-.venv\Scripts\python -m pip install -r requirements-dev.txt
-.venv\Scripts\python scripts\run_tests.py
+wsl -e bash scripts/check.sh
 ```
 
-`run_tests.py` installs the package and runs the tests against the installed
-copy, so it needs an internet connection to download the build tools. Its
-arguments are passed on to pytest. The tests that check the generated C need GCC
-or Clang on the `PATH`, and those that run it on Windows need WSL with GCC: without
-them they are skipped. Every run shows the line and branch coverage.
+`check.sh` copies the project to `~/pycframe/work`, in the Linux file system, and
+creates a virtual environment in `~/pycframe/venv`. Then it runs `scripts/check.py`:
+linter and format check (Ruff), then the tests on the installed package, with line
+and branch coverage. It needs an internet connection to download the tools.
 
-Before a merge, run all the checks:
+Elsewhere, in a virtual environment with Python 3.11 or later:
 
-```powershell
-.venv\Scripts\python scripts\check.py
+```sh
+python -m pip install -r requirements-dev.txt
+python scripts/check.py
 ```
 
-The linter and the format check (Ruff) run only in CI: elsewhere `check.py` skips
-them and says so.
+The tests that check the generated C need GCC or Clang, and are skipped without them.
 
 The working rules of the project are in [docs/workflow.md](docs/workflow.md).
 

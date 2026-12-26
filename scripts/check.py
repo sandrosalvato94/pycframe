@@ -1,7 +1,11 @@
 """Run every check of the project, without modifying any file.
 
-The linter and the format check run only in CI, because Ruff is a native
-executable (see docs/workflow.md). Every check runs even if another one fails.
+On the Windows development machine it is started inside WSL by scripts/check.sh.
+WARNING: do not start it with Python for Windows from a tool that runs its commands
+in a sandbox: Windows 10 can crash (see docs/workflow.md). From a normal terminal it
+works, without the linter and the format check: Ruff is a native executable.
+
+Every check runs even if another one fails.
 """
 
 import os
@@ -20,7 +24,8 @@ TESTS = {"tests": [str(ROOT / "scripts" / "run_tests.py")]}
 
 def main() -> int:
     in_ci = os.environ.get("CI") == "true"  # set by GitHub Actions
-    checks = {**RUFF_CHECKS, **TESTS} if in_ci else TESTS
+    use_ruff = in_ci or os.name != "nt"
+    checks = {**RUFF_CHECKS, **TESTS} if use_ruff else TESTS
 
     failed = []
     for name, arguments in checks.items():
@@ -29,8 +34,8 @@ def main() -> int:
             failed.append(name)
 
     print("== summary")
-    if not in_ci:
-        print(f"skipped, they run only in CI: {', '.join(RUFF_CHECKS)}")
+    if not use_ruff:
+        print(f"skipped on Windows: {', '.join(RUFF_CHECKS)}")
     print(f"failed: {', '.join(failed)}" if failed else "all the checks that ran passed")
     return 1 if failed else 0
 
