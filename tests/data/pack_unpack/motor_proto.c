@@ -398,3 +398,74 @@ pcf_status_t motor_log_unpack(motor_log_t *msg,
 
     return status;
 }
+
+pcf_status_t motor_report_pack(const motor_report_t *msg,
+                               uint8_t *buf, size_t buf_len, size_t *out_len)
+{
+    pcf_status_t status = PCF_OK;
+
+    if ((msg == NULL) || (buf == NULL) || (out_len == NULL)) {
+        status = PCF_ERR_NULL_PTR;
+    } else if (buf_len < MOTOR_REPORT_MAX_SIZE) {
+        status = PCF_ERR_BUF_TOO_SMALL;
+    } else if (msg->alarms.level > 127u) {
+        status = PCF_ERR_BAD_BITS;
+    } else if (msg->flags.mode > 7u) {
+        status = PCF_ERR_BAD_BITS;
+    } else {
+        size_t pos = 0u;
+        uint32_t bits;
+
+        bits = ((uint32_t)(msg->alarms.hot ? 1u : 0u) << 7) |
+               (uint32_t)msg->alarms.level;
+        buf[pos] = (uint8_t)bits;
+        pos += 1u;
+        bits = (uint32_t)(msg->flags.ready ? 1u : 0u) |
+               ((uint32_t)msg->flags.mode << 1) |
+               0x50u |
+               ((uint32_t)msg->flags.load << 8);
+        pcf_put_u16_be(&buf[pos], (uint16_t)bits);
+        pos += 2u;
+        bits = 0xA5u;
+        buf[pos] = (uint8_t)bits;
+        pos += 1u;
+        bits = 0u;
+        buf[pos] = (uint8_t)bits;
+        pos += 1u;
+
+        *out_len = pos;
+    }
+
+    return status;
+}
+
+pcf_status_t motor_report_unpack(motor_report_t *msg,
+                                 const uint8_t *buf, size_t buf_len, size_t *consumed)
+{
+    pcf_status_t status = PCF_OK;
+
+    if ((msg == NULL) || (buf == NULL) || (consumed == NULL)) {
+        status = PCF_ERR_NULL_PTR;
+    } else if (buf_len < MOTOR_REPORT_MIN_SIZE) {
+        status = PCF_ERR_BUF_TOO_SMALL;
+    } else {
+        size_t pos = 0u;
+        uint32_t bits;
+
+        bits = buf[pos];
+        msg->alarms.hot = (((bits >> 7) & 0x1u) != 0u);
+        msg->alarms.level = (uint8_t)(bits & 0x7Fu);
+        pos += 1u;
+        bits = pcf_get_u16_be(&buf[pos]);
+        msg->flags.ready = ((bits & 0x1u) != 0u);
+        msg->flags.mode = (uint8_t)((bits >> 1) & 0x7u);
+        msg->flags.load = (uint8_t)((bits >> 8) & 0xFFu);
+        pos += 2u;
+        pos += 1u;
+        pos += 1u;
+
+        *consumed = pos;
+    }
+
+    return status;
+}

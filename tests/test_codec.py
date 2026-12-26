@@ -64,7 +64,18 @@ def motor_protocol():
     mode = Enum("mode", {"IDLE": 0, "RUN": 1, "FAULT": 0x0102})
     log.array_enum_u16("modes", mode, 300, var_length=True, endian="big")
     log.u32("total")
-    return Protocol("motor", [status, command, history, log])
+    report = Packet("report")
+    alarms = report.bitfield_u8("alarms", bit_order="msb")
+    alarms.bit("hot")
+    alarms.bits("level", 7)
+    flags = report.bitfield_u16("flags", endian="big")
+    flags.bit("ready")
+    flags.bits("mode", 3)
+    flags.reserved(4, 5)
+    flags.bits("load", 8)
+    report.bitfield_u8("spare").reserved(8, 0xA5)
+    report.bitfield_u8("padding").reserved(8)
+    return Protocol("motor", [status, command, history, log, report])
 
 
 def write_main(folder, includes, body):
@@ -488,6 +499,82 @@ static pcf_status_t pack_exact(const motor_log_t *msg, size_t size, size_t *leng
 """
 
 
+# For each type: value of "rest", then the integer with the first group from the least and
+# from the most significant bit. The groups are ready = 1 (1 bit), mode = 5 (3 bits),
+# reserved = 9 (4 bits) and rest.
+BITFIELDS = {
+    "u8": (None, "9B", "D9"),
+    "u16": ("0xC3u", "C3 9B", "D9 C3"),
+    "u32": ("0x123456u", "12 34 56 9B", "D9 12 34 56"),
+    "u64": ("UINT64_C(0x0123456789ABCD)", "01 23 45 67 89 AB CD 9B", "D9 01 23 45 67 89 AB CD"),
+}
+
+
+def test_bitfields(tmp_path):
+    packet = Packet("msg")
+    wire, reserved, values, too_large = [], [], [], []
+    for type_, (rest, lsb, msb) in BITFIELDS.items():
+        for bit_order, big in (("lsb", lsb.split()), ("msb", msb.split())):
+            # Where the reserved bits are: the high half or the low half of the first byte.
+            mask = ["00"] * (len(big) - 1)
+            mask = [*mask, "F0"] if bit_order == "lsb" else ["0F", *mask]
+            for endian in ("little", "big"):
+                name = f"{type_}_{bit_order}_{endian}"
+                options = {} if type_ == "u8" else {"endian": endian}
+                field = getattr(packet, f"bitfield_{type_}")(name, bit_order=bit_order, **options)
+                field.bit("ready")
+                field.bits("mode", 3)
+                field.reserved(4, 9)
+                values += [(f"{name}.ready", "true"), (f"{name}.mode", "5u")]
+                too_large.append((f"{name}.mode", "8u"))
+                if rest:
+                    width = len(big) * 8 - 8
+                    field.bits("rest", width)
+                    values.append((f"{name}.rest", rest))
+                    if width > 8:  # 8 bits fill the uint8_t
+                        too_large.append((f"{name}.rest", f"(UINT64_C(1) << {width})"))
+                step = 1 if endian == "big" else -1
+                wire += big[::step]
+                reserved += mask[::step]
+    size = len(wire)
+    Protocol("app", [packet]).generate(tmp_path, pack_unpack=True)
+    lines = [
+        f"static const uint8_t wire[{size}] = {{{c_bytes(''.join(wire))}}};",
+        f"static const uint8_t reserved[{size}] = {{{c_bytes(''.join(reserved))}}};",
+        "app_msg_t good, in, out;",
+        f"uint8_t buf[{size}];",
+        "size_t length = 0u;",
+        "size_t i;",
+        "memset(&good, 0, sizeof good);",
+        *(f"good.{name} = {value};" for name, value in values),
+        "CHECK(app_msg_pack(&good, buf, sizeof buf, &length) == PCF_OK);",
+        f"CHECK(length == {size}u);",
+        *(f"CHECK(buf[{i}] == wire[{i}]);" for i in range(size)),
+        # The value of the reserved bits does not matter on unpack.
+        "for (i = 0u; i < sizeof buf; i++) {",
+        "    buf[i] = (uint8_t)(wire[i] ^ reserved[i]);",
+        "}",
+        "memset(&out, 0, sizeof out);",
+        "CHECK(app_msg_unpack(&out, buf, sizeof buf, &length) == PCF_OK);",
+        *(f"CHECK(out.{name} == {value});" for name, value in values),
+        "length = 99u;",
+        "memset(buf, 0xEE, sizeof buf);",
+    ]
+    for name, value in too_large:
+        lines += [
+            "in = good;",
+            f"in.{name} = {value};",
+            "CHECK(app_msg_pack(&in, buf, sizeof buf, &length) == PCF_ERR_BAD_BITS);",
+            f"in.{name} = {value} - 1u;",
+            "CHECK(app_msg_pack(&in, out_buf, sizeof out_buf, &length) == PCF_OK);",
+            "length = 99u;",
+        ]
+    lines += ["for (i = 0u; i < sizeof buf; i++) {", "    CHECK(buf[i] == 0xEEu);", "}"]
+    lines.insert(3, f"uint8_t out_buf[{size}];")
+    write_main(tmp_path, '#include "app_proto.h"', "\n".join(f"    {line}" for line in lines))
+    run_c(tmp_path)
+
+
 @pytest.mark.skipif(COMPILER is None, reason="no C compiler (gcc or clang) on the PATH")
 def test_largest_length_of_its_type(tmp_path):
     # A check that is always false is a warning, here an error.
@@ -534,7 +621,6 @@ def test_only_the_header_by_default(tmp_path):
 @pytest.mark.parametrize(
     "add",
     [
-        lambda p: p.bitfield_u8("a").reserved(8),
         lambda p: p.struct("a", new_item()),
         lambda p: p.array_struct("a", new_item(), 2),
         lambda p: p.array_struct("a", new_item(), 2, var_length=True),
@@ -544,7 +630,7 @@ def test_other_types_are_not_supported_yet(tmp_path, add):
     packet = Packet("msg")
     packet.u8("first")
     add(packet)
-    with pytest.raises(ValueError, match="field 'a'.*only base types, enums and their arrays"):
+    with pytest.raises(ValueError, match="field 'a'.*does not support nested packets for now"):
         Protocol("app", [packet]).generate(tmp_path / "output", pack_unpack=True)
     assert not (tmp_path / "output").exists()
 

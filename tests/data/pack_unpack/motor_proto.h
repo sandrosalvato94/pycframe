@@ -52,6 +52,18 @@ typedef struct {
     uint32_t total;
 } motor_log_t;
 
+typedef struct {
+    struct {
+        bool hot;
+        uint8_t level;
+    } alarms;
+    struct {
+        bool ready;
+        uint8_t mode;
+        uint8_t load;
+    } flags;
+} motor_report_t;
+
 #define MOTOR_STATUS_MIN_SIZE (23u)
 #define MOTOR_STATUS_MAX_SIZE (23u)
 
@@ -83,5 +95,13 @@ pcf_status_t motor_log_pack(const motor_log_t *msg,
                             uint8_t *buf, size_t buf_len, size_t *out_len);
 pcf_status_t motor_log_unpack(motor_log_t *msg,
                               const uint8_t *buf, size_t buf_len, size_t *consumed);
+
+#define MOTOR_REPORT_MIN_SIZE (5u)
+#define MOTOR_REPORT_MAX_SIZE (5u)
+
+pcf_status_t motor_report_pack(const motor_report_t *msg,
+                               uint8_t *buf, size_t buf_len, size_t *out_len);
+pcf_status_t motor_report_unpack(motor_report_t *msg,
+                                 const uint8_t *buf, size_t buf_len, size_t *consumed);
 
 #endif /* MOTOR_PROTO_H */

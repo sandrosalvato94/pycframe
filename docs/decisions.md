@@ -89,6 +89,7 @@ YAML (future) ──┘
 | D-074 | 2026-12-25 | The functions of the runtime for byte order and floating point are **`static inline`** in `pcf_runtime.h`, so that the compiler can avoid a call for every value: in the measures on a PC the code is faster and smaller. `pcf_runtime.c` is not generated until it has something to hold, such as the CRC routines. This replaces the split of D-036 for these functions and extends D-068. |
 | D-075 | 2026-12-26 | Pack and unpack move along the buffer with an **index in every function**, also in messages of fixed size. When a message has values to check, unpack makes **two passes**: the first only checks, the second writes the struct, which is therefore intact after an error (D-069). |
 | D-076 | 2026-12-26 | Of a variable-length array only the valid elements are on the wire. A length above the maximum gives `PCF_ERR_LEN_OVERFLOW` in both functions. Pack needs only the bytes of the message, not the maximum size. Unpack does not touch the elements after the received length. |
+| D-077 | 2026-12-26 | Pack refuses a group of bits with a value too large for its width, with the new status code **`PCF_ERR_BAD_BITS`**, instead of sending only the lowest bits. The code comes before `PCF_ERR_GENERIC`. This extends D-032. |
 
 ### API shape (D-031)
 
@@ -115,6 +116,7 @@ typedef enum {
     PCF_ERR_BAD_LEN,         /* byte length not a multiple of the element size */
     PCF_ERR_BAD_ENUM,        /* value not allowed for an enum */
     PCF_ERR_UNKNOWN_ID,      /* dispatch: unknown message ID */
+    PCF_ERR_BAD_BITS,        /* value too large for its group of bits (D-077) */
     PCF_ERR_GENERIC          /* unclassified error */
 } pcf_status_t;
 ```
