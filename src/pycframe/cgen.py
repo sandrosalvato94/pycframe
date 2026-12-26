@@ -25,8 +25,8 @@ def generate_header(
 ) -> str:
     """Return the text of ``<protocol>_proto.h``.
 
-    The header holds the enum constants and one typedef for each struct, nested
-    structs included. Without ``messages`` it has no pack/unpack functions and
+    The header holds the constants of enums and fields, and one typedef for each
+    struct, nested structs included. Without ``messages`` it has no pack/unpack functions and
     needs no runtime; otherwise it also declares the functions of the messages.
     """
     _check_c_name(protocol, "protocol name")
@@ -47,16 +47,28 @@ def generate_header(
         for macro, what in zip(_size_macros(protocol, message), ("minimum", "maximum")):
             macros[macro] = f"the {what} size of message {message.name!r}"
     blocks = []
+
+    def define(macro: str, owner: str, value: int, base: BaseType) -> str:
+        if macro in macros:
+            raise ValueError(f"{macros[macro]} and {owner} give the same C constant {macro}")
+        macros[macro] = owner
+        return f"#define {macro} (({base.c_type}){_literal(value, base)})"
+
     for enum in enums:
         lines = []
         for name, value in enum.values.items():
-            macro = _enum_constant(protocol, enum, name)
             owner = f"{name} of enum {enum.name!r}"
-            if macro in macros:
-                raise ValueError(f"{macros[macro]} and {owner} give the same C constant {macro}")
-            macros[macro] = owner
-            lines.append(f"#define {macro} (({enum.c_type}){_literal(value, enum.base)})")
+            lines.append(define(_enum_constant(protocol, enum, name), owner, value, enum.base))
         blocks.append("\n".join(lines))
+    for struct in ordered:
+        lines = []
+        for field in struct.fields:
+            if field.const is not None:
+                macro = _const_macro(protocol, struct, field)
+                owner = f"field {field.name!r} of struct {struct.name!r}"
+                lines.append(define(macro, owner, field.const, field.type))
+        if lines:
+            blocks.append("\n".join(lines))
     for struct in ordered:
         blocks.append(_typedef(protocol, struct, macros))
     for message in messages:
@@ -121,6 +133,10 @@ def _literal(value: int, base: BaseType) -> str:
 
 def _enum_constant(protocol: str, enum: EnumType, name: str) -> str:
     return f"{protocol}_{enum.name}_{name}".upper()
+
+
+def _const_macro(protocol: str, struct: StructType, field: Field) -> str:
+    return f"{protocol}_{struct.name}_{field.name}".upper()
 
 
 def _type_name(protocol: str, struct: StructType) -> str:

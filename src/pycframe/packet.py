@@ -15,6 +15,7 @@ from pycframe.types import (
     StructType,
     VarArrayType,
     _check_c_name,
+    _check_const,
 )
 
 Endian = Literal["little", "big"]
@@ -60,12 +61,17 @@ def _check_endian(endian: object) -> None:
 
 
 def _value(
-    name: str, type_: BaseType | EnumType | StructType, endian: Endian | None = None
+    name: str,
+    type_: BaseType | EnumType | StructType,
+    endian: Endian | None = None,
+    const: int | None = None,
 ) -> list[Field]:
     _check_name(name, "field name")
     if endian is not None:
         _check_endian(endian)
-    return [Field(name, type_, endian)]
+    if const is not None:
+        _check_const(type_, const)
+    return [Field(name, type_, endian, const)]
 
 
 def _array(
@@ -192,7 +198,8 @@ class Packet:
     ``<name>_length``, right before the array, holds the number of valid elements.
 
     Fields of more than one byte follow the byte order of the protocol, unless
-    ``endian`` is given.
+    ``endian`` is given. An integer with ``const`` has always that value: another one
+    is an error of the functions that pack and unpack the packet.
 
     A packet is complete when it is used, in a protocol or as a field of another
     packet: later fields are an error.
@@ -204,37 +211,37 @@ class Packet:
         self._fields: dict[str, Field | Bitfield] = {}
         self._complete = False
 
-    def u8(self, name: str) -> None:
+    def u8(self, name: str, *, const: int | None = None) -> None:
         """Add an unsigned integer of 8 bits."""
-        self._add(_value, name, types.u8)
+        self._add(_value, name, types.u8, None, const)
 
-    def u16(self, name: str, *, endian: Endian | None = None) -> None:
+    def u16(self, name: str, *, const: int | None = None, endian: Endian | None = None) -> None:
         """Add an unsigned integer of 16 bits."""
-        self._add(_value, name, types.u16, endian)
+        self._add(_value, name, types.u16, endian, const)
 
-    def u32(self, name: str, *, endian: Endian | None = None) -> None:
+    def u32(self, name: str, *, const: int | None = None, endian: Endian | None = None) -> None:
         """Add an unsigned integer of 32 bits."""
-        self._add(_value, name, types.u32, endian)
+        self._add(_value, name, types.u32, endian, const)
 
-    def u64(self, name: str, *, endian: Endian | None = None) -> None:
+    def u64(self, name: str, *, const: int | None = None, endian: Endian | None = None) -> None:
         """Add an unsigned integer of 64 bits."""
-        self._add(_value, name, types.u64, endian)
+        self._add(_value, name, types.u64, endian, const)
 
-    def i8(self, name: str) -> None:
+    def i8(self, name: str, *, const: int | None = None) -> None:
         """Add a signed integer of 8 bits."""
-        self._add(_value, name, types.i8)
+        self._add(_value, name, types.i8, None, const)
 
-    def i16(self, name: str, *, endian: Endian | None = None) -> None:
+    def i16(self, name: str, *, const: int | None = None, endian: Endian | None = None) -> None:
         """Add a signed integer of 16 bits."""
-        self._add(_value, name, types.i16, endian)
+        self._add(_value, name, types.i16, endian, const)
 
-    def i32(self, name: str, *, endian: Endian | None = None) -> None:
+    def i32(self, name: str, *, const: int | None = None, endian: Endian | None = None) -> None:
         """Add a signed integer of 32 bits."""
-        self._add(_value, name, types.i32, endian)
+        self._add(_value, name, types.i32, endian, const)
 
-    def i64(self, name: str, *, endian: Endian | None = None) -> None:
+    def i64(self, name: str, *, const: int | None = None, endian: Endian | None = None) -> None:
         """Add a signed integer of 64 bits."""
-        self._add(_value, name, types.i64, endian)
+        self._add(_value, name, types.i64, endian, const)
 
     def f32(self, name: str, *, endian: Endian | None = None) -> None:
         """Add a floating point number of 32 bits."""

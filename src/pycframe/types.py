@@ -356,17 +356,29 @@ class BitfieldType(_FixedSize):
         return tuple(shifts)
 
 
+def _check_const(type_: object, const: object) -> None:
+    """Check the fixed value of a field."""
+    if not isinstance(type_, BaseType) or type_.kind not in (Kind.UNSIGNED, Kind.SIGNED):
+        raise ValueError("only an integer can have a const value")
+    if not isinstance(const, int) or isinstance(const, bool):
+        raise ValueError(f"const {const!r} is not an integer")
+    if not type_.min_value <= const <= type_.max_value:
+        raise ValueError(f"const {const} does not fit in {type_.name}")
+
+
 @dataclass(frozen=True)
 class Field:
     """A named value inside a struct.
 
     ``endian`` overrides the default of the protocol; None keeps it. In an
-    array it applies to each element.
+    array it applies to each element. ``const`` is the only value an integer
+    can have on the wire; None accepts all of them.
     """
 
     name: str
     type: "BaseType | EnumType | ArrayType | VarArrayType | BitfieldType | StructType"
     endian: Literal["little", "big"] | None = None
+    const: int | None = None
 
     def __post_init__(self) -> None:
         _check_c_name(self.name, "field name")
@@ -374,6 +386,11 @@ class Field:
             self.type, (BaseType, EnumType, ArrayType, VarArrayType, BitfieldType, StructType)
         ):
             raise ValueError(f"field {self.name!r}: {self.type!r} is not a type")
+        if self.const is not None:
+            try:
+                _check_const(self.type, self.const)
+            except ValueError as error:
+                raise ValueError(f"field {self.name!r}: {error}") from None
         if self.endian is None:
             return
         if self.endian not in ("little", "big"):
@@ -429,6 +446,8 @@ class StructType:
             raise ValueError(f"{label} must be an earlier field of the same struct")
         if not isinstance(count.type, BaseType) or count.type.kind is not Kind.UNSIGNED:
             raise ValueError(f"{label} must be an unsigned integer")
+        if count.const is not None:
+            raise ValueError(f"{label} cannot have a const value")
         largest = array.max_size if array.count_unit == "bytes" else array.max_length
         if largest > count.type.max_value:
             raise ValueError(

@@ -426,3 +426,34 @@ def test_struct_is_immutable():
     assert struct.fields == (Field("a", types.u8),)
     with pytest.raises(FrozenInstanceError):
         struct.name = "other"
+
+
+def test_field_const():
+    assert Field("sync", types.u8).const is None
+    assert Field("sync", types.i8, const=-1).const == -1
+
+
+@pytest.mark.parametrize(
+    "type_",
+    [
+        types.f32,
+        types.bool8,
+        ArrayType(types.u8, 2),
+        EnumType("mode", types.u8, {"IDLE": 0}),
+        BitfieldType(types.u8, [Bits("a", 8)]),
+    ],
+)
+def test_only_an_integer_field_can_be_const(type_):
+    with pytest.raises(ValueError, match="field 'a': only an integer can have a const value"):
+        Field("a", type_, const=1)
+
+
+def test_field_const_must_fit():
+    with pytest.raises(ValueError, match="^field 'a': const 256 does not fit in u8$"):
+        Field("a", types.u8, const=256)
+
+
+def test_length_of_an_array_cannot_be_const():
+    fields = [Field("n", types.u8, const=2), Field("a", VarArrayType(types.u8, "n", 4))]
+    with pytest.raises(ValueError, match="count field 'n' of array 'a' cannot have a const"):
+        StructType("msg", fields)
