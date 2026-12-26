@@ -6,7 +6,16 @@ from importlib.resources import files
 from typing import Literal
 
 from pycframe.cgen import _INDENT, _enum_constant, _signatures, _size_macros
-from pycframe.types import ArrayType, BaseType, EnumType, Kind, StructType, VarArrayType
+from pycframe.types import (
+    ArrayType,
+    BaseType,
+    BitfieldType,
+    Bits,
+    EnumType,
+    Kind,
+    StructType,
+    VarArrayType,
+)
 
 RUNTIME = "pcf_runtime.h"
 
@@ -40,7 +49,7 @@ class _Value:
     """A field, seen as one value or as many equal ones in a row."""
 
     name: str
-    type_: BaseType | EnumType
+    type_: BaseType | EnumType | BitfieldType
     order: str  # "le" or "be"
     length: int | None  # number of elements, None if it is not an array
     counter: "_Value | None" = None  # length on the wire: ``length`` is then the maximum
@@ -63,10 +72,21 @@ class _Value:
     def advance(self) -> str:
         return f"pos += {self.type_.size}u;"
 
+    @property
+    def groups(self) -> list[tuple[Bits, int]]:
+        """The groups of a bitfield, each with the position of its lowest bit."""
+        if not isinstance(self.type_, BitfieldType):
+            return []
+        return list(zip(self.type_.bits, self.type_.shifts))
+
     def pack(self) -> list[str]:
+        if self.groups:
+            return [*_join_bits(self), self.advance]
         return self.each([_wire(self)[0], self.advance])
 
     def unpack(self) -> list[str]:
+        if self.groups:
+            return [*_split_bits(self), self.advance]
         return self.each([f"{self.member} = {self.read};", self.advance])
 
     def each(self, lines: Sequence[str]) -> list[str]:
@@ -101,10 +121,8 @@ def _values(message: StructType, endian: str) -> list[_Value]:
                     f"{label}: pack/unpack needs the length in elements, in the field before"
                 )
             type_, length, counter = type_.element, type_.max_length, values[-1]
-        if not isinstance(type_, (BaseType, EnumType)):
-            raise ValueError(
-                f"{label}: pack/unpack supports only base types, enums and their arrays for now"
-            )
+        if not isinstance(type_, (BaseType, EnumType, BitfieldType)):
+            raise ValueError(f"{label}: pack/unpack does not support nested packets for now")
         order = "le" if (field.endian or endian) == "little" else "be"
         values.append(_Value(field.name, type_, order, length, counter))
     return values
@@ -159,12 +177,18 @@ def _pack(protocol: str, message: StructType, values: Sequence[_Value]) -> str:
                 checks.append((wrong, "PCF_ERR_BAD_ENUM"))
             else:
                 loops += value.each(_if(wrong, ["status = PCF_ERR_BAD_ENUM;"]))
+        for group, _ in value.groups:
+            # A group as wide as its C type cannot be too large.
+            if group.name is not None and group.width not in (1, 8, 16, 32, 64):
+                largest = _number((1 << group.width) - 1)
+                checks.append((f"{value.member}.{group.name} > {largest}", "PCF_ERR_BAD_BITS"))
 
     writes = [line for value in values for line in value.pack()] + ["", "*out_len = pos;"]
     if loops:
         writes = [*loops, "", *_if("status == PCF_OK", writes)]
     signature = _signatures(protocol, message)[0]
-    return _function(signature, "out_len", checks, ["size_t pos = 0u;", "", *writes])
+    body = ["size_t pos = 0u;", *_bits_variable(values), "", *writes]
+    return _function(signature, "out_len", checks, body)
 
 
 def _needed(min_size: str, arrays: Sequence[_Value]) -> str:
@@ -178,7 +202,8 @@ def _needed(min_size: str, arrays: Sequence[_Value]) -> str:
 def _unpack(protocol: str, message: StructType, values: Sequence[_Value]) -> str:
     checks = [(f"buf_len < {_size_macros(protocol, message)[0]}", "PCF_ERR_BUF_TOO_SMALL")]
     reads = [line for value in values for line in value.unpack()] + ["", "*consumed = pos;"]
-    body = ["size_t pos = 0u;", ""]
+    named = [value for value in values if any(group.name for group, _ in value.groups)]
+    body = ["size_t pos = 0u;", *_bits_variable(named), ""]
     if any(value.counter for value in values):
         min_size = _size_macros(protocol, message)[0]
         body[1:1] = [f"size_t needed = {min_size};", "size_t length;"]
@@ -245,6 +270,60 @@ def _length_checks(array: _Value, check: Sequence[str]) -> list[str]:
         f"needed += {array.total_size('length')};",
         *_if_chain(branches, skip),
     ]
+
+
+def _number(value: int, base: str = "") -> str:
+    """Return an unsigned C constant, decimal or hexadecimal (``base`` is "#X")."""
+    text = f"{value:{base}}".replace("X", "x")
+    return f"{text}u" if value < 1 << 32 else f"UINT64_C({text})"
+
+
+def _bits_variable(values: Sequence[_Value]) -> list[str]:
+    """Return the declaration of the integer that holds the groups of the bitfields."""
+    sizes = [value.type_.size for value in values if value.groups]
+    if not sizes:
+        return []
+    return ["uint64_t bits;" if max(sizes) == 8 else "uint32_t bits;"]
+
+
+def _join_bits(value: _Value) -> list[str]:
+    """Return the statements that write a bitfield in the buffer."""
+    word = "uint64_t" if value.type_.size == 8 else "uint32_t"
+    terms = []
+    for group, shift in value.groups:
+        if group.name is None:
+            if group.reserved_value:
+                terms.append(_number(group.reserved_value << shift, "#X"))
+            continue
+        member = f"{value.member}.{group.name}"
+        term = f"({word})({member} ? 1u : 0u)" if group.width == 1 else f"({word}){member}"
+        terms.append(f"({term} << {shift})" if shift else term)
+
+    # Aligned after "bits = ", one group for each line.
+    lines = [f"{'' if i == 0 else ' ' * 7}{term} |" for i, term in enumerate(terms or ["0u"])]
+    lines[0] = f"bits = {lines[0]}"
+    lines[-1] = lines[-1].removesuffix(" |") + ";"
+    base = value.type_.base
+    if base.size == 1:
+        return [*lines, "buf[pos] = (uint8_t)bits;"]
+    return [*lines, f"pcf_put_{base.name}_{value.order}(&buf[pos], ({base.c_type})bits);"]
+
+
+def _split_bits(value: _Value) -> list[str]:
+    """Return the statements that read a bitfield from the buffer, without reserved bits."""
+    lines = []
+    for group, shift in value.groups:
+        if group.name is None:
+            continue
+        shifted = f"(bits >> {shift})" if shift else "bits"
+        bits = f"({shifted} & {_number((1 << group.width) - 1, '#X')})"
+        read = f"({bits} != 0u)" if group.width == 1 else f"({group.c_type}){bits}"
+        lines.append(f"{value.member}.{group.name} = {read};")
+    if not lines:
+        return []
+    base = value.type_.base
+    read = "buf[pos]" if base.size == 1 else f"pcf_get_{base.name}_{value.order}(&buf[pos])"
+    return [f"bits = {read};", *lines]
 
 
 def _indented(lines: Sequence[str]) -> list[str]:
