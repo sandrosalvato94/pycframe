@@ -2,7 +2,8 @@
 
 PyCFrame generates C code from a description of the messages of a serial
 protocol. You describe enums, structs, arrays and bitfields once, in Python, and
-get a C99 header with the matching types and constants.
+get a C99 header with the matching types and constants and, on request, the
+functions that pack the messages into bytes and unpack them.
 
 > **Status:** early development, no release yet. PyCFrame generates the header
 > with the data types and, on request, the functions to pack and unpack the
