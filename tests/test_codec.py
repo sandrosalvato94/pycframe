@@ -6,6 +6,7 @@ not find an error made in the same way by both functions.
 
 import re
 import subprocess
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -754,7 +755,7 @@ def test_three_levels_of_arrays(tmp_path):
 def test_too_many_nested_arrays(tmp_path):
     packets = [Packet(name) for name in ("a", "b", "c", "d")]
     packets[0].array_u8("bytes", 2)
-    for inner, outer in zip(packets, packets[1:]):
+    for inner, outer in pairwise(packets):
         outer.array_struct("items", inner, 2)
     Protocol("app", packets[:3]).generate(tmp_path / "three", pack_unpack=True)
     protocol = Protocol("app", packets)
