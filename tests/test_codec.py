@@ -4,6 +4,7 @@ The bytes on the wire are written by hand: reading back what was just written wo
 not find an error made in the same way by both functions.
 """
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -75,7 +76,14 @@ def motor_protocol():
     flags.bits("load", 8)
     report.bitfield_u8("spare").reserved(8, 0xA5)
     report.bitfield_u8("padding").reserved(8)
-    return Protocol("motor", [status, command, history, log, report])
+    reading = Packet("reading")
+    reading.enum_u8("unit", Enum("unit", {"VOLT": 0, "AMPERE": 1}))
+    reading.array_i16("values", 8, var_length=True)
+    survey = Packet("survey")
+    survey.struct("last", reading)
+    survey.array_struct("log", reading, 4, var_length=True)
+    survey.u8("code")
+    return Protocol("motor", [status, command, history, log, report, survey])
 
 
 def write_main(folder, includes, body):
@@ -403,18 +411,23 @@ def test_variable_arrays(tmp_path):
     CHECK(pack_exact(&in, 627u, &length, buf) == PCF_OK && length == MOTOR_LOG_MAX_SIZE);
     CHECK(unpack_exact(&out, buf, 627u, &length) == PCF_OK && length == 627u);
     CHECK(out.modes[299] == 1u && out.total == in.total);
+"""
+    write_main(tmp_path, exact_helpers("motor_log"), body + RANDOM_MESSAGES)
+    run_c(tmp_path)
 
+
+RANDOM_MESSAGES = """
     /* Random bytes, mostly small so that many messages are valid. */
     srand(1u);
-    for (long n = 0; n < 50000; n++) {{
+    for (long n = 0; n < 50000; n++) {
         size_t size = (size_t)(rand() % 60);
 
-        for (i = 0u; i < size; i++) {{
+        for (i = 0u; i < size; i++) {
             buf[i] = (uint8_t)((rand() % 3 != 0) ? (rand() % 3) : rand());
-        }}
+        }
         out = old;
         length = 99u;
-        if (unpack_exact(&out, buf, size, &length) == PCF_OK) {{
+        if (unpack_exact(&out, buf, size, &length) == PCF_OK) {
             size_t packed = 0u;
             uint8_t again[60];
 
@@ -422,37 +435,39 @@ def test_variable_arrays(tmp_path):
             CHECK(length <= size);
             CHECK(pack_exact(&out, length, &packed, again) == PCF_OK && packed == length);
             CHECK(memcmp(buf, again, length) == 0);
-        }} else {{
+        } else {
             CHECK(length == 99u && memcmp(&out, &old, sizeof out) == 0);
-        }}
-    }}
+        }
+    }
     CHECK(valid_messages > 100);
 """
-    write_main(tmp_path, LOG_HELPERS, body)
-    run_c(tmp_path)
+
+
+def exact_helpers(message):
+    return EXACT_HELPERS.replace("MESSAGE", message)
 
 
 # Buffers of the exact size on the heap: the sanitizers of GCC see any other access.
-LOG_HELPERS = """\
+EXACT_HELPERS = """\
 #include <stdlib.h>
 #include "motor_proto.h"
 
 static long valid_messages = 0;
 
-static pcf_status_t unpack_exact(motor_log_t *msg, const uint8_t *wire, size_t size,
+static pcf_status_t unpack_exact(MESSAGE_t *msg, const uint8_t *wire, size_t size,
                                  size_t *consumed)
 {
     uint8_t *copy = malloc((size > 0u) ? size : 1u);
     pcf_status_t status;
 
     memcpy(copy, wire, size);
-    status = motor_log_unpack(msg, copy, size, consumed);
+    status = MESSAGE_unpack(msg, copy, size, consumed);
     free(copy);
     return status;
 }
 
 /* PCF_ERR_GENERIC if something was written after an error. */
-static pcf_status_t pack_exact(const motor_log_t *msg, size_t size, size_t *length,
+static pcf_status_t pack_exact(const MESSAGE_t *msg, size_t size, size_t *length,
                                uint8_t *result)
 {
     uint8_t *copy = malloc((size > 0u) ? size : 1u);
@@ -460,7 +475,7 @@ static pcf_status_t pack_exact(const motor_log_t *msg, size_t size, size_t *leng
     size_t i;
 
     memset(copy, 0xEE, (size > 0u) ? size : 1u);
-    status = motor_log_pack(msg, copy, size, length);
+    status = MESSAGE_pack(msg, copy, size, length);
     if (status == PCF_OK) {
         memcpy(result, copy, *length);
     } else {
@@ -575,13 +590,191 @@ def test_bitfields(tmp_path):
     run_c(tmp_path)
 
 
+def test_nested_packets_of_variable_size(tmp_path):
+    motor_protocol().generate(tmp_path, pack_unpack=True)
+    # last: unit, length, 1 value; log: length, an empty reading, one with 2 values; code
+    wire = c_bytes("01 01 FEFF 02 00 00 01 02 0300 0400 07")
+    body = f"""\
+    static const uint8_t wire[14] = {{{wire}}};
+    static motor_survey_t good, in, out, old;
+    static uint8_t buf[MOTOR_SURVEY_MAX_SIZE];
+    uint8_t bad[14];
+    size_t length = 0u;
+    size_t i;
+
+    CHECK(MOTOR_SURVEY_MIN_SIZE == 4u && MOTOR_SURVEY_MAX_SIZE == 92u);
+    memset(&old, 0x55, sizeof old);
+    good.last.unit = MOTOR_UNIT_AMPERE;
+    good.last.values_length = 1u;
+    good.last.values[0] = -2;
+    good.log_length = 2u;
+    good.log[1].unit = MOTOR_UNIT_AMPERE;
+    good.log[1].values_length = 2u;
+    good.log[1].values[0] = 3;
+    good.log[1].values[1] = 4;
+    good.log[2].unit = 9u; /* after the length: not part of the message */
+    good.log[2].values_length = 99u;
+    good.code = 7u;
+
+    in = good;
+    CHECK(pack_exact(&in, 14u, &length, buf) == PCF_OK && length == 14u);
+    CHECK(memcmp(buf, wire, 14u) == 0);
+    out = old;
+    CHECK(unpack_exact(&out, wire, 14u, &length) == PCF_OK && length == 14u);
+    CHECK(out.last.unit == 1u && out.last.values_length == 1u && out.last.values[0] == -2);
+    CHECK(out.log_length == 2u && out.log[0].unit == 0u && out.log[0].values_length == 0u);
+    CHECK(out.log[1].unit == 1u && out.log[1].values_length == 2u);
+    CHECK(out.log[1].values[0] == 3 && out.log[1].values[1] == 4 && out.code == 7u);
+    CHECK(out.log[2].unit == 0x55u && out.log[1].values[2] == 0x5555);
+
+    for (i = 0u; i < 14u; i++) {{
+        CHECK_UNPACK_ERROR(wire, i, PCF_ERR_BUF_TOO_SMALL);
+        CHECK_PACK_ERROR(i, PCF_ERR_BUF_TOO_SMALL);
+    }}
+
+    CHECK_WRONG_BYTE(0, 2u, PCF_ERR_BAD_ENUM);
+    CHECK_WRONG_BYTE(1, 9u, PCF_ERR_LEN_OVERFLOW);
+    CHECK_WRONG_BYTE(4, 5u, PCF_ERR_LEN_OVERFLOW);
+    CHECK_WRONG_BYTE(4, 3u, PCF_ERR_BUF_TOO_SMALL);
+    CHECK_WRONG_BYTE(5, 2u, PCF_ERR_BAD_ENUM);
+    CHECK_WRONG_BYTE(7, 0xFFu, PCF_ERR_BAD_ENUM);
+    CHECK_WRONG_BYTE(8, 9u, PCF_ERR_LEN_OVERFLOW);
+    CHECK_WRONG_BYTE(8, 3u, PCF_ERR_BUF_TOO_SMALL);
+
+    in.last.values_length = 9u;
+    CHECK_PACK_ERROR(92u, PCF_ERR_LEN_OVERFLOW);
+    in = good;
+    in.log_length = 255u;
+    CHECK_PACK_ERROR(92u, PCF_ERR_LEN_OVERFLOW);
+    in = good;
+    in.log[1].values_length = 9u;
+    CHECK_PACK_ERROR(92u, PCF_ERR_LEN_OVERFLOW);
+    in = good;
+    in.last.unit = 2u;
+    CHECK_PACK_ERROR(92u, PCF_ERR_BAD_ENUM);
+    in = good;
+    in.log[0].unit = 2u;
+    CHECK_PACK_ERROR(92u, PCF_ERR_BAD_ENUM);
+    in = good;
+    in.log[1].unit = 2u;
+    CHECK_PACK_ERROR(92u, PCF_ERR_BAD_ENUM);
+
+    in = good;
+    in.last.values_length = 8u;
+    in.log_length = 4u;
+    for (i = 0u; i < 4u; i++) {{
+        in.log[i].unit = MOTOR_UNIT_VOLT;
+        in.log[i].values_length = 8u;
+    }}
+    in.log[3].values[7] = -300;
+    CHECK_PACK_ERROR(91u, PCF_ERR_BUF_TOO_SMALL);
+    CHECK(pack_exact(&in, 92u, &length, buf) == PCF_OK && length == MOTOR_SURVEY_MAX_SIZE);
+    CHECK(unpack_exact(&out, buf, 92u, &length) == PCF_OK && length == 92u);
+    CHECK(out.log[3].values[7] == -300 && out.code == 7u);
+"""
+    write_main(tmp_path, exact_helpers("motor_survey"), body + RANDOM_MESSAGES)
+    run_c(tmp_path)
+
+
+def test_three_levels_of_arrays(tmp_path):
+    point = Packet("point")
+    flags = point.bitfield_u8("flags")
+    flags.bit("on")
+    flags.bits("level", 3)
+    flags.reserved(4)
+    point.array_u16("xy", 2, endian="big")
+    point.enum_u8("kind", Enum("kind", {"FREE": 0, "FIXED": 1}))
+    line = Packet("line")
+    line.struct("start", point)
+    line.array_struct("points", point, 2)
+    line.u8("tag")
+    shape = Packet("shape")
+    shape.array_struct("lines", line, 2)
+    shape.struct("origin", point)
+    shape.u32("total")
+    Protocol("app", [shape]).generate(tmp_path, pack_unpack=True)
+
+    # Seven points, each with different values: flags, x and y big-endian, kind.
+    points = [
+        "lines[0].start",
+        "lines[0].points[0]",
+        "lines[0].points[1]",
+        "lines[1].start",
+        "lines[1].points[0]",
+        "lines[1].points[1]",
+        "origin",
+    ]
+    wire = c_bytes(
+        "03 0101 0201 01  00 0102 0202 00  05 0103 0203 01  A1"
+        "06 0104 0204 00  09 0105 0205 01  0A 0106 0206 00  A2"
+        "0F 0107 0207 01  04030201"
+    )
+    levels = [1, 0, 2, 3, 4, 5, 7]
+    on = [1, 0, 1, 0, 1, 0, 1]
+    kinds = [1, 0, 1, 0, 1, 0, 1]
+    values = [("lines[0].tag", "0xA1u"), ("lines[1].tag", "0xA2u"), ("total", "0x01020304u")]
+    for i, name in enumerate(points):
+        values += [
+            (f"{name}.flags.on", "true" if on[i] else "false"),
+            (f"{name}.flags.level", f"{levels[i]}u"),
+            (f"{name}.xy[0]", f"0x010{i + 1}u"),
+            (f"{name}.xy[1]", f"0x020{i + 1}u"),
+            (f"{name}.kind", f"{kinds[i]}u"),
+        ]
+    lines = [
+        f"static const uint8_t wire[48] = {{{wire}}};",
+        "static app_shape_t good, in, out, old;",
+        "static uint8_t buf[APP_SHAPE_MAX_SIZE];",
+        "uint8_t bad[48];",
+        "size_t length = 0u;",
+        "memset(&old, 0x55, sizeof old);",
+        *(f"good.{name} = {value};" for name, value in values),
+        "in = good;",
+        "CHECK(pack_exact(&in, 48u, &length, buf) == PCF_OK && length == 48u);",
+        *(f"CHECK(buf[{i}] == wire[{i}]);" for i in range(48)),
+        "CHECK(unpack_exact(&out, wire, 48u, &length) == PCF_OK && length == 48u);",
+        *(f"CHECK(out.{name} == {value});" for name, value in values),
+        "CHECK_PACK_ERROR(47u, PCF_ERR_BUF_TOO_SMALL);",
+        "CHECK_UNPACK_ERROR(wire, 47u, PCF_ERR_BUF_TOO_SMALL);",
+    ]
+    for name, kind in zip(points, [5, 11, 17, 24, 30, 36, 43]):
+        lines += [
+            f"in = good; in.{name}.flags.level = 8u;",
+            "CHECK_PACK_ERROR(48u, PCF_ERR_BAD_BITS);",
+            f"in = good; in.{name}.kind = 2u;",
+            "CHECK_PACK_ERROR(48u, PCF_ERR_BAD_ENUM);",
+            f"CHECK_WRONG_BYTE({kind}, 2u, PCF_ERR_BAD_ENUM);",
+        ]
+    lines.append("CHECK(valid_messages == 0);")
+    helpers = exact_helpers("app_shape").replace("motor_proto.h", "app_proto.h")
+    write_main(tmp_path, helpers, "\n".join(f"    {line}" for line in lines))
+    run_c(tmp_path)
+
+
+def test_too_many_nested_arrays(tmp_path):
+    packets = [Packet(name) for name in ("a", "b", "c", "d")]
+    packets[0].array_u8("bytes", 2)
+    for inner, outer in zip(packets, packets[1:]):
+        outer.array_struct("items", inner, 2)
+    Protocol("app", packets[:3]).generate(tmp_path / "three", pack_unpack=True)
+    protocol = Protocol("app", packets)
+    message = "message 'd', field 'items[i].items[j].items[k].bytes': pack/unpack supports 3 nested"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        protocol.generate(tmp_path / "four", pack_unpack=True)
+    assert not (tmp_path / "four").exists()
+    protocol.generate(tmp_path / "four")  # the header has no limit
+
+
 @pytest.mark.skipif(COMPILER is None, reason="no C compiler (gcc or clang) on the PATH")
 def test_largest_length_of_its_type(tmp_path):
     # A check that is always false is a warning, here an error.
     packet = Packet("msg")
     packet.array_u8("a", 255, var_length=True)
     packet.array_u16("b", 65535, var_length=True)
-    Protocol("app", [packet]).generate(tmp_path, pack_unpack=True)
+    item, outer = Packet("item"), Packet("outer")
+    item.array_u8("c", 255, var_length=True)
+    outer.array_struct("items", item, 2)
+    Protocol("app", [packet, outer]).generate(tmp_path, pack_unpack=True)
     source = (tmp_path / "app_proto.c").read_text(encoding="utf-8")
     assert "PCF_ERR_LEN_OVERFLOW" not in source
     command = [COMPILER, *FLAGS, "-fsyntax-only", "app_proto.c"]
@@ -616,29 +809,6 @@ def test_only_the_header_by_default(tmp_path):
     header = (tmp_path / "motor_proto.h").read_text(encoding="utf-8")
     assert header == protocol.generate_header()
     assert "pcf_" not in header
-
-
-@pytest.mark.parametrize(
-    "add",
-    [
-        lambda p: p.struct("a", new_item()),
-        lambda p: p.array_struct("a", new_item(), 2),
-        lambda p: p.array_struct("a", new_item(), 2, var_length=True),
-    ],
-)
-def test_other_types_are_not_supported_yet(tmp_path, add):
-    packet = Packet("msg")
-    packet.u8("first")
-    add(packet)
-    with pytest.raises(ValueError, match="field 'a'.*does not support nested packets for now"):
-        Protocol("app", [packet]).generate(tmp_path / "output", pack_unpack=True)
-    assert not (tmp_path / "output").exists()
-
-
-def new_item():
-    item = Packet("item")
-    item.u8("x")
-    return item
 
 
 def test_wrong_pack_unpack(tmp_path):

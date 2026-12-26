@@ -54,6 +54,23 @@ static bool motor_mode_is_valid(uint16_t value)
     return valid;
 }
 
+static bool motor_unit_is_valid(uint8_t value)
+{
+    bool valid;
+
+    switch (value) {
+    case MOTOR_UNIT_VOLT:
+    case MOTOR_UNIT_AMPERE:
+        valid = true;
+        break;
+    default:
+        valid = false;
+        break;
+    }
+
+    return valid;
+}
+
 pcf_status_t motor_status_pack(const motor_status_t *msg,
                                uint8_t *buf, size_t buf_len, size_t *out_len)
 {
@@ -465,6 +482,170 @@ pcf_status_t motor_report_unpack(motor_report_t *msg,
         pos += 1u;
 
         *consumed = pos;
+    }
+
+    return status;
+}
+
+pcf_status_t motor_survey_pack(const motor_survey_t *msg,
+                               uint8_t *buf, size_t buf_len, size_t *out_len)
+{
+    pcf_status_t status = PCF_OK;
+
+    if ((msg == NULL) || (buf == NULL) || (out_len == NULL)) {
+        status = PCF_ERR_NULL_PTR;
+    } else {
+        size_t pos = 0u;
+        size_t needed = MOTOR_SURVEY_MIN_SIZE;
+
+        if (msg->last.values_length > 8u) {
+            status = PCF_ERR_LEN_OVERFLOW;
+        } else {
+            needed += 2u * (size_t)msg->last.values_length;
+        }
+        if (msg->log_length > 4u) {
+            status = PCF_ERR_LEN_OVERFLOW;
+        } else {
+            needed += 2u * (size_t)msg->log_length;
+            for (size_t i = 0u; i < msg->log_length; i++) {
+                if (msg->log[i].values_length > 8u) {
+                    status = PCF_ERR_LEN_OVERFLOW;
+                } else {
+                    needed += 2u * (size_t)msg->log[i].values_length;
+                }
+            }
+        }
+        if ((status == PCF_OK) && (buf_len < needed)) {
+            status = PCF_ERR_BUF_TOO_SMALL;
+        }
+        if (status == PCF_OK) {
+            if (!motor_unit_is_valid(msg->last.unit)) {
+                status = PCF_ERR_BAD_ENUM;
+            }
+            for (size_t i = 0u; i < msg->log_length; i++) {
+                if (!motor_unit_is_valid(msg->log[i].unit)) {
+                    status = PCF_ERR_BAD_ENUM;
+                }
+            }
+        }
+
+        if (status == PCF_OK) {
+            buf[pos] = msg->last.unit;
+            pos += 1u;
+            buf[pos] = msg->last.values_length;
+            pos += 1u;
+            for (size_t i = 0u; i < msg->last.values_length; i++) {
+                pcf_put_u16_le(&buf[pos], (uint16_t)msg->last.values[i]);
+                pos += 2u;
+            }
+            buf[pos] = msg->log_length;
+            pos += 1u;
+            for (size_t i = 0u; i < msg->log_length; i++) {
+                buf[pos] = msg->log[i].unit;
+                pos += 1u;
+                buf[pos] = msg->log[i].values_length;
+                pos += 1u;
+                for (size_t j = 0u; j < msg->log[i].values_length; j++) {
+                    pcf_put_u16_le(&buf[pos], (uint16_t)msg->log[i].values[j]);
+                    pos += 2u;
+                }
+            }
+            buf[pos] = msg->code;
+            pos += 1u;
+
+            *out_len = pos;
+        }
+    }
+
+    return status;
+}
+
+pcf_status_t motor_survey_unpack(motor_survey_t *msg,
+                                 const uint8_t *buf, size_t buf_len, size_t *consumed)
+{
+    pcf_status_t status = PCF_OK;
+
+    if ((msg == NULL) || (buf == NULL) || (consumed == NULL)) {
+        status = PCF_ERR_NULL_PTR;
+    } else if (buf_len < MOTOR_SURVEY_MIN_SIZE) {
+        status = PCF_ERR_BUF_TOO_SMALL;
+    } else {
+        size_t pos = 0u;
+        size_t needed = MOTOR_SURVEY_MIN_SIZE;
+        size_t length;
+        size_t length_j;
+
+        /* First pass: checks only. */
+        if (!motor_unit_is_valid(buf[pos])) {
+            status = PCF_ERR_BAD_ENUM;
+        }
+        pos += 1u;
+        length = buf[pos];
+        pos += 1u;
+        needed += 2u * length;
+        if (length > 8u) {
+            status = PCF_ERR_LEN_OVERFLOW;
+        } else if (buf_len < needed) {
+            status = PCF_ERR_BUF_TOO_SMALL;
+        } else {
+            pos += 2u * length;
+        }
+        if (status == PCF_OK) {
+            length = buf[pos];
+            pos += 1u;
+            needed += 2u * length;
+            if (length > 4u) {
+                status = PCF_ERR_LEN_OVERFLOW;
+            } else if (buf_len < needed) {
+                status = PCF_ERR_BUF_TOO_SMALL;
+            } else {
+                for (size_t i = 0u; (i < length) && (status == PCF_OK); i++) {
+                    if (!motor_unit_is_valid(buf[pos])) {
+                        status = PCF_ERR_BAD_ENUM;
+                    }
+                    pos += 1u;
+                    length_j = buf[pos];
+                    pos += 1u;
+                    needed += 2u * length_j;
+                    if (length_j > 8u) {
+                        status = PCF_ERR_LEN_OVERFLOW;
+                    } else if (buf_len < needed) {
+                        status = PCF_ERR_BUF_TOO_SMALL;
+                    } else {
+                        pos += 2u * length_j;
+                    }
+                }
+            }
+        }
+
+        /* Second pass: the message is valid. */
+        if (status == PCF_OK) {
+            pos = 0u;
+            msg->last.unit = buf[pos];
+            pos += 1u;
+            msg->last.values_length = buf[pos];
+            pos += 1u;
+            for (size_t i = 0u; i < msg->last.values_length; i++) {
+                msg->last.values[i] = (int16_t)pcf_get_u16_le(&buf[pos]);
+                pos += 2u;
+            }
+            msg->log_length = buf[pos];
+            pos += 1u;
+            for (size_t i = 0u; i < msg->log_length; i++) {
+                msg->log[i].unit = buf[pos];
+                pos += 1u;
+                msg->log[i].values_length = buf[pos];
+                pos += 1u;
+                for (size_t j = 0u; j < msg->log[i].values_length; j++) {
+                    msg->log[i].values[j] = (int16_t)pcf_get_u16_le(&buf[pos]);
+                    pos += 2u;
+                }
+            }
+            msg->code = buf[pos];
+            pos += 1u;
+
+            *consumed = pos;
+        }
     }
 
     return status;

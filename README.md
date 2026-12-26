@@ -5,8 +5,8 @@ protocol. You describe enums, structs, arrays and bitfields once, in Python, and
 get a C99 header with the matching types and constants.
 
 > **Status:** early development, no release yet. PyCFrame generates the header
-> with the data types. Functions to pack and unpack the messages are generated
-> only for messages without nested packets. The API may change.
+> with the data types and, on request, the functions to pack and unpack the
+> messages. The API may change.
 
 ## Why use it
 
@@ -185,7 +185,7 @@ status.bool8("ready")
 Protocol("motor", [status]).generate(pack_unpack=True)
 ```
 
-For now the messages cannot contain nested packets, which are an error. In C:
+In C:
 
 ```c
 motor_status_t status = { 1500u, true };
@@ -209,6 +209,9 @@ Of a variable-length array only the valid elements are on the wire, and the buff
 needs only the bytes of the message; `MOTOR_STATUS_MAX_SIZE` is always enough. A
 length above the maximum gives `PCF_ERR_LEN_OVERFLOW`. On unpack, the elements after
 the received length keep their old value.
+
+Arrays can be nested up to three levels, such as an array inside an array of packets
+inside another one. The header alone has no limit.
 
 The folder also contains `motor_proto.c`, to be compiled with the firmware, and
 `pcf_runtime.h`, which is the same for all the protocols.

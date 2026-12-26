@@ -19,6 +19,9 @@
 #define MOTOR_MODE_RUN ((uint16_t)1u)
 #define MOTOR_MODE_FAULT ((uint16_t)258u)
 
+#define MOTOR_UNIT_VOLT ((uint8_t)0u)
+#define MOTOR_UNIT_AMPERE ((uint8_t)1u)
+
 typedef struct {
     uint32_t rpm;
     uint16_t legacy_id;
@@ -64,6 +67,19 @@ typedef struct {
     } flags;
 } motor_report_t;
 
+typedef struct {
+    uint8_t unit;
+    uint8_t values_length;
+    int16_t values[8];
+} motor_reading_t;
+
+typedef struct {
+    motor_reading_t last;
+    uint8_t log_length;
+    motor_reading_t log[4];
+    uint8_t code;
+} motor_survey_t;
+
 #define MOTOR_STATUS_MIN_SIZE (23u)
 #define MOTOR_STATUS_MAX_SIZE (23u)
 
@@ -102,6 +118,14 @@ pcf_status_t motor_log_unpack(motor_log_t *msg,
 pcf_status_t motor_report_pack(const motor_report_t *msg,
                                uint8_t *buf, size_t buf_len, size_t *out_len);
 pcf_status_t motor_report_unpack(motor_report_t *msg,
+                                 const uint8_t *buf, size_t buf_len, size_t *consumed);
+
+#define MOTOR_SURVEY_MIN_SIZE (4u)
+#define MOTOR_SURVEY_MAX_SIZE (92u)
+
+pcf_status_t motor_survey_pack(const motor_survey_t *msg,
+                               uint8_t *buf, size_t buf_len, size_t *out_len);
+pcf_status_t motor_survey_unpack(motor_survey_t *msg,
                                  const uint8_t *buf, size_t buf_len, size_t *consumed);
 
 #endif /* MOTOR_PROTO_H */
