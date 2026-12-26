@@ -15,6 +15,10 @@
 #define MOTOR_FAULT_NONE ((int16_t)0)
 #define MOTOR_FAULT_SENSOR ((int16_t)-300)
 
+#define MOTOR_MODE_IDLE ((uint16_t)0u)
+#define MOTOR_MODE_RUN ((uint16_t)1u)
+#define MOTOR_MODE_FAULT ((uint16_t)258u)
+
 typedef struct {
     uint32_t rpm;
     uint16_t legacy_id;
@@ -39,6 +43,15 @@ typedef struct {
     uint8_t code;
 } motor_history_t;
 
+typedef struct {
+    uint32_t time;
+    uint8_t data_length;
+    uint8_t data[16];
+    uint16_t modes_length;
+    uint16_t modes[300];
+    uint32_t total;
+} motor_log_t;
+
 #define MOTOR_STATUS_MIN_SIZE (23u)
 #define MOTOR_STATUS_MAX_SIZE (23u)
 
@@ -62,5 +75,13 @@ pcf_status_t motor_history_pack(const motor_history_t *msg,
                                 uint8_t *buf, size_t buf_len, size_t *out_len);
 pcf_status_t motor_history_unpack(motor_history_t *msg,
                                   const uint8_t *buf, size_t buf_len, size_t *consumed);
+
+#define MOTOR_LOG_MIN_SIZE (11u)
+#define MOTOR_LOG_MAX_SIZE (627u)
+
+pcf_status_t motor_log_pack(const motor_log_t *msg,
+                            uint8_t *buf, size_t buf_len, size_t *out_len);
+pcf_status_t motor_log_unpack(motor_log_t *msg,
+                              const uint8_t *buf, size_t buf_len, size_t *consumed);
 
 #endif /* MOTOR_PROTO_H */
