@@ -6,7 +6,7 @@ field.
 """
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 from types import MappingProxyType
@@ -183,7 +183,7 @@ class EnumType(_FixedSize):
         return self.base.c_type
 
 
-def _has_fixed_size(type_: "BaseType | EnumType | StructType") -> bool:
+def _has_fixed_size(type_: object) -> bool:
     return type_.min_size == type_.max_size
 
 
@@ -413,14 +413,23 @@ def _check_crc(crc: CrcType, previous: Sequence[str | None]) -> None:
         raise ValueError(f"CRC start {crc.start!r} is not an earlier field")
 
 
-def _check_const(type_: object, const: object) -> None:
+def _check_const(type_: object, const: object, what: str = "const") -> None:
     """Check the fixed value of a field."""
     if not isinstance(type_, BaseType) or type_.kind not in (Kind.UNSIGNED, Kind.SIGNED):
-        raise ValueError("only an integer can have a const value")
+        raise ValueError(f"only an integer can have a {what} value")
     if not isinstance(const, int) or isinstance(const, bool):
-        raise ValueError(f"const {const!r} is not an integer")
+        raise ValueError(f"{what} {const!r} is not an integer")
     if not type_.min_value <= const <= type_.max_value:
-        raise ValueError(f"const {const} does not fit in {type_.name}")
+        raise ValueError(f"{what} {const} does not fit in {type_.name}")
+
+
+def _check_id_place(previous: "Iterable[Field]") -> None:
+    """Check that an ID can be added after these fields."""
+    for field in previous:
+        if field.is_id:
+            raise ValueError(f"there is already an ID, {field.name!r}")
+        if not _has_fixed_size(field.type):
+            raise ValueError(f"an ID cannot come after {field.name!r}, which has a variable size")
 
 
 @dataclass(frozen=True)
@@ -431,12 +440,14 @@ class Field:
     array it applies to each element. ``const`` is the only value an integer
     can have on the wire; None accepts all of them. Only a bitfield with nothing
     but reserved bits can have None as name: it has no member in the C struct.
+    ``is_id`` tells that the constant is the ID of the message.
     """
 
     name: str | None
     type: "BaseType | EnumType | ArrayType | VarArrayType | BitfieldType | CrcType | StructType"
     endian: Literal["little", "big"] | None = None
     const: int | None = None
+    is_id: bool = False
 
     def __post_init__(self) -> None:
         if self.name is not None:
@@ -453,6 +464,8 @@ class Field:
                 _check_const(self.type, self.const)
             except ValueError as error:
                 raise ValueError(f"field {self.name!r}: {error}") from None
+        if self.is_id and self.const is None:
+            raise ValueError(f"field {self.name!r}: an ID needs a const value")
         if self.endian is None:
             return
         if self.endian not in ("little", "big"):
@@ -492,13 +505,10 @@ class StructType:
         for i, field in enumerate(self.fields):
             if not isinstance(field, Field):
                 raise ValueError(f"struct {self.name!r}: {field!r} is not a Field")
-            if isinstance(field.type, CrcType):
-                try:
-                    _check_crc(field.type, [other.name for other in self.fields[:i]])
-                except ValueError as error:
-                    raise ValueError(
-                        f"struct {self.name!r}, field {field.name!r}: {error}"
-                    ) from None
+            try:
+                self._check_place(field, self.fields[:i])
+            except ValueError as error:
+                raise ValueError(f"struct {self.name!r}, field {field.name!r}: {error}") from None
             if field.name is None:
                 continue
             if field.name in previous:
@@ -508,6 +518,34 @@ class StructType:
             if isinstance(field.type, VarArrayType):
                 self._check_count(field, previous)
             previous[field.name] = field
+
+    @staticmethod
+    def _check_place(field: Field, previous: Sequence[Field]) -> None:
+        """Check what depends on the fields before this one, or inside it."""
+        type_ = field.type
+        if isinstance(type_, CrcType):
+            _check_crc(type_, [other.name for other in previous])
+        if field.is_id:
+            _check_id_place(previous)
+        if isinstance(type_, (ArrayType, VarArrayType)):
+            type_ = type_.element
+        if isinstance(type_, StructType):
+            type_.check_can_be_nested()
+
+    def check_can_be_nested(self) -> None:
+        """Raise an error if the struct has an ID, which only messages can have."""
+        if self.id is not None:
+            raise ValueError(f"{self.name!r} has an ID, so it can only be a message")
+
+    @property
+    def id(self) -> Field | None:
+        """The field with the ID of the message, None if there is not one."""
+        return next((field for field in self.fields if field.is_id), None)
+
+    @property
+    def id_offset(self) -> int:
+        """Position of the ID on the wire, always the same."""
+        return sum(field.type.min_size for field in self.fields[: self.fields.index(self.id)])
 
     def _check_count(self, field: Field, previous: Mapping[str, Field]) -> None:
         array = field.type
@@ -539,3 +577,35 @@ class StructType:
     def size(self) -> int | None:
         """Bytes on the wire, None if the struct has a variable size."""
         return self.max_size if _has_fixed_size(self) else None
+
+
+def check_ids(messages: Iterable[StructType], endian: Literal["little", "big"]) -> None:
+    """Check that the messages can be told apart by their IDs. Some can have none.
+
+    ``endian`` is the byte order of the fields that do not have their own.
+    """
+    first: StructType | None = None
+    known: dict[int, str] = {}
+    for message in messages:
+        field = message.id
+        if field is None:
+            continue
+        first = first or message
+        places = [
+            {
+                "name": repr(struct.id.name),
+                "position": struct.id_offset,
+                "type": struct.id.type.name,
+                "byte order": struct.id.type.size > 1 and (struct.id.endian or endian),
+            }
+            for struct in (first, message)
+        ]
+        for what, expected in places[0].items():
+            if places[1][what] != expected:
+                raise ValueError(
+                    f"the IDs of {first.name!r} and {message.name!r} must have the same {what}, "
+                    f"not {expected} and {places[1][what]}"
+                )
+        other = known.setdefault(field.const, message.name)
+        if other != message.name:
+            raise ValueError(f"{other!r} and {message.name!r} have the same ID {field.const}")

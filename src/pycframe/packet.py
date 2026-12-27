@@ -1,6 +1,7 @@
 """Python front-end: describes packets step by step and fills the internal model."""
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -18,6 +19,8 @@ from pycframe.types import (
     _check_c_name,
     _check_const,
     _check_crc,
+    _check_id_place,
+    check_ids,
 )
 
 Endian = Literal["little", "big"]
@@ -207,6 +210,9 @@ class Packet:
     The ``crc_`` methods add the CRC of all the bytes before it in this packet, or of
     those from the field ``start``. It has no member in the C struct either: pack
     computes it and unpack checks it. Simple checksums are added in the same way.
+
+    The ``id_`` methods add a constant that is different in every message, so that the
+    received ones can be recognized. A packet with an ID can only be a message.
 
     A packet is complete when it is used, in a protocol or as a field of another
     packet: later fields are an error.
@@ -476,6 +482,18 @@ class Packet:
         """Add 8 bytes with no meaning, always written as ``value``."""
         self._add_reserved(types.u64, value, endian)
 
+    def id_u8(self, name: str, value: int) -> None:
+        """Add the ID of the message, stored in an unsigned integer of 8 bits."""
+        self._add(_id, name, self, types.u8, value)
+
+    def id_u16(self, name: str, value: int, *, endian: Endian | None = None) -> None:
+        """Add the ID of the message, stored in an unsigned integer of 16 bits."""
+        self._add(_id, name, self, types.u16, value, endian)
+
+    def id_u32(self, name: str, value: int, *, endian: Endian | None = None) -> None:
+        """Add the ID of the message, stored in an unsigned integer of 32 bits."""
+        self._add(_id, name, self, types.u32, value, endian)
+
     def crc_u8(self, name: str, algorithm: str, *, start: str | None = None) -> None:
         """Add a CRC of 8 bits, ``"smbus"``, or a simple checksum.
 
@@ -581,6 +599,14 @@ def _reserved(base: BaseType, value: int, endian: Endian | None) -> list[Field]:
     return [Field(None, BitfieldType(base, [Bits.reserved(base.size * 8, value)]), endian)]
 
 
+def _id(
+    name: str, packet: Packet, base: BaseType, value: int, endian: Endian | None = None
+) -> list[Field]:
+    _check_const(base, value, "ID")
+    _check_id_place(field for field in packet._fields if isinstance(field, Field))
+    return [replace(field, is_id=True) for field in _value(name, base, endian, value)]
+
+
 def _crc(
     name: str,
     packet: Packet,
@@ -603,7 +629,9 @@ def _struct_type(owner: Packet, packet: Packet) -> StructType:
     # A longer cycle is not possible: the packets already used are complete.
     if packet is owner:
         raise ValueError("a packet cannot contain itself")
-    return packet._to_struct()
+    struct = packet._to_struct()
+    struct.check_can_be_nested()
+    return struct
 
 
 def _struct_value(name: str, owner: Packet, packet: Packet) -> list[Field]:
@@ -687,6 +715,7 @@ class Protocol:
             used = list(_with_nested(structs.values()))
             _check_structs(used)
             _check_enums(used)
+            check_ids(structs.values(), endian)
         except ValueError as error:
             raise ValueError(f"protocol {name!r}: {error}") from None
 
@@ -702,7 +731,8 @@ class Protocol:
         With ``pack_unpack=True`` the header also declares the functions that pack
         and unpack the messages. They are written in ``<name>_proto.c``, together
         with the runtime they need: ``pcf_runtime.h`` and, if there is a CRC,
-        ``pcf_runtime.c``.
+        ``pcf_runtime.c``. If there are messages with an ID, ``<name>_unpack()``
+        recognizes and unpacks any of them.
 
         A file that already has the same content is not written again, so that it
         does not cause a new compilation.

@@ -51,6 +51,8 @@ assigned in blocks by topic and are kept as they are (see `D-050`).
 | D-085 | 2026-12-27 | A CRC has **no member in the C struct**: pack computes it, unpack checks it and gives `PCF_ERR_BAD_CRC`. This is the default: an option that adds the member will come only if a protocol needs it. This extends D-083. |
 | D-089 | 2026-12-27 | A **nested packet can have its own CRC**, also in an array. It covers the bytes from the beginning of that nested packet, or from its `start`. This extends D-065 and D-084. |
 | D-090 | 2026-12-27 | Simple checksums are added with the **same methods as the CRCs**: `crc_u8("check", "xor")`. They have the same `start`, the same error and no member in the C struct. This extends D-083. |
+| D-092 | 2026-12-27 | In `Packet`, the ID of a message is a field with its own methods: `id_u8("opcode", 0x21)`, `id_u16`, `id_u32`. It is a constant as in D-080, and its **name is free**. The IDs of a protocol have the same name, type, byte order and position, always before any part of variable size. A packet with an ID can only be a message, not a field of another one. This extends D-017 and D-023. |
+| D-095 | 2026-12-27 | A protocol can also have **messages without an ID**. They are left out of `<protocol>_unpack()`, and a comment in the header lists them. This extends D-092. |
 
 ```
 Python packets ─┐
@@ -103,6 +105,8 @@ YAML (future) ──┘
 | D-079 | 2026-12-26 | The package description names both the data types and the pack/unpack functions, now that both are generated: "Generate C99 data types and pack/unpack functions from a Python description of serial protocol messages." This replaces D-058. |
 | D-087 | 2026-12-27 | The CRCs are in `pcf_runtime.c`, which is generated only if the protocol has one. It contains **all the algorithms**; each one is left out by defining a macro, such as `PCF_NO_CRC32`. A protocol that uses an algorithm left out stops the compiler with an `#error`. This extends D-036 and D-074. |
 | D-088 | 2026-12-27 | The CRCs are computed four bits at a time, with **tables of 16 values** (144 bytes in total): on a PC they take about one eighth of the time of one bit at a time, while tables of 256 values take half of it again but 2304 bytes. |
+| D-093 | 2026-12-27 | With at least one ID, pack/unpack also generates `<protocol>_message_t`, with the ID and a **`union` of the messages** named `data`, and `<protocol>_unpack()`, which reads the ID and calls the unpack function of that message. An unknown ID gives `PCF_ERR_UNKNOWN_ID`. The `union` is an exception to the advice of MISRA C:2012 (D-034). This replaces the `telemetry_dispatch()` of D-037. |
+| D-094 | 2026-12-27 | In `<protocol>_message_t` the ID has the **name chosen by the user** (`message.opcode`), which therefore cannot be `data`. No packet can be named `message` when there are IDs. This extends D-093. |
 
 ### API shape (D-031)
 

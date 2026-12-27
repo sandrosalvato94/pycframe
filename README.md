@@ -105,6 +105,54 @@ The header has a constant for it, here `MOTOR_HELLO_SYNC`, and the field is also
 member of the struct. The functions that [pack and unpack](#pack-and-unpack) the
 message refuse any other value.
 
+### Message IDs
+
+The ID of a message is a constant added with `id_u8`, `id_u16` or `id_u32`. Its name is
+free:
+
+```python
+from pycframe import Packet, Protocol
+
+status = Packet("status")
+status.u8("sync", const=0xAA)
+status.id_u8("opcode", 0x21)
+status.u32("rpm")
+
+command = Packet("command")
+command.u8("sync", const=0xAA)
+command.id_u8("opcode", 0x22)
+command.u8("mode")
+
+Protocol("motor", [status, command]).generate(pack_unpack=True)
+```
+
+The functions that [pack and unpack](#pack-and-unpack) then include `motor_unpack()`,
+which reads the ID, unpacks the right message and tells which one it is:
+
+```c
+motor_message_t message;
+
+if (motor_unpack(&message, buf, length, &consumed) == PCF_OK) {
+    switch (message.opcode) {
+    case MOTOR_STATUS_OPCODE:
+        /* use message.data.status */
+        break;
+    case MOTOR_COMMAND_OPCODE:
+        /* use message.data.command */
+        break;
+    default:
+        break;
+    }
+}
+```
+
+`data` is a `union`: only the member of the message received has a meaning. An ID that no
+message has gives `PCF_ERR_UNKNOWN_ID`.
+
+The IDs of a protocol have the same name, type and position, and different values. A
+message can also have none: it is not recognized by `motor_unpack()`, and a comment in
+the header says so. A packet with an ID cannot be inside another one.
+
 ### Enums
 
 An `Enum` is defined once and used by any number of fields, with one method for
