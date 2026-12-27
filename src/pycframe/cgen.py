@@ -78,6 +78,8 @@ def generate_header(
             f"#define {min_size} ({message.min_size}u)\n#define {max_size} ({message.max_size}u)"
         )
         blocks.append("\n".join(f"{line};" for line in _signatures(protocol, message)))
+    if any(message.id for message in messages):
+        blocks += _common_message(protocol, ordered, messages, macros)
 
     return "\n\n".join(
         [
@@ -161,6 +163,48 @@ def _signatures(protocol: str, message: StructType) -> tuple[str, str]:
         f"{pack}const {c_type} *msg,\n{' ' * len(pack)}{pack_buffer}",
         f"{unpack}{c_type} *msg,\n{' ' * len(unpack)}{unpack_buffer}",
     )
+
+
+def _common_signature(protocol: str) -> str:
+    """Return the signature of the function that unpacks any message with an ID."""
+    prefix = protocol.lower()
+    unpack = f"pcf_status_t {prefix}_unpack("
+    buffer = "const uint8_t *buf, size_t buf_len, size_t *consumed)"
+    return f"{unpack}{prefix}_message_t *msg,\n{' ' * len(unpack)}{buffer}"
+
+
+def _common_message(
+    protocol: str,
+    structs: Sequence[StructType],
+    messages: Sequence[StructType],
+    macros: dict[str, str],
+) -> Iterator[str]:
+    """Return the struct that holds any message with an ID and the function that fills it."""
+    prefix = protocol.lower()
+    for struct in structs:
+        if struct.name.lower() == "message":
+            raise ValueError(
+                f"struct name {struct.name!r} is reserved when messages have an ID: "
+                f"{prefix}_message_t holds any of them"
+            )
+    known = [message for message in messages if message.id]
+    left_out = [message.name for message in messages if not message.id]
+    id_ = known[0].id
+    if id_.name == "data":
+        raise ValueError(f"an ID cannot be named 'data', a member of {prefix}_message_t")
+    members = []
+    for message in known:
+        if message.name in _STDBOOL_MACROS or message.name in macros:
+            raise ValueError(f"message name {message.name!r} is a C macro: it cannot be a member")
+        members.append(f"{_INDENT * 2}{_type_name(protocol, message)} {message.name};\n")
+    if left_out:
+        names = ", ".join(left_out)
+        yield f"/* Without an ID, not recognized by {prefix}_unpack(): {names}. */"
+    yield (
+        f"typedef struct {{\n{_INDENT}{id_.type.c_type} {id_.name};\n"
+        f"{_INDENT}union {{\n{''.join(members)}{_INDENT}}} data;\n}} {prefix}_message_t;"
+    )
+    yield f"{_common_signature(protocol)};"
 
 
 def _typedef(protocol: str, struct: StructType, macros: dict[str, str]) -> str:
