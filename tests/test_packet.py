@@ -14,6 +14,7 @@ from pycframe.types import (
     ArrayType,
     BitfieldType,
     Bits,
+    CrcType,
     EnumType,
     Field,
     StructType,
@@ -423,9 +424,57 @@ def test_packet_of_reserved_bytes_alone(tmp_path):
     packet = Packet("msg")
     packet.reserved_u32()
     protocol = Protocol("app", [packet])
-    with pytest.raises(ValueError, match="'msg' has only reserved bits: it would be empty in C"):
+    with pytest.raises(ValueError, match="'msg' has only reserved bits and CRCs: it would be"):
         protocol.generate(tmp_path / "output", pack_unpack=True)
     assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize("algorithm", types.CRC_ALGORITHMS)
+def test_every_algorithm_has_its_crc_method(algorithm):
+    base = types.CRC_ALGORITHMS[algorithm]
+    packet = Packet("msg")
+    packet.u8("a")
+    add = getattr(packet, f"crc_{base.name}")
+    add("crc", algorithm)
+    add("again", algorithm, start="a")
+    expected = [
+        Field("a", types.u8),
+        Field("crc", CrcType(base, algorithm)),
+        Field("again", CrcType(base, algorithm, "a")),
+    ]
+    if base.size > 1:
+        add("big", algorithm, endian="big")
+        expected.append(Field("big", CrcType(base, algorithm), "big"))
+    assert Protocol("app", [packet])._structs == [StructType("msg", expected)]
+    assert header_of(packet) == header_of_model(Field("a", types.u8))  # no member
+
+
+@pytest.mark.parametrize(
+    ("add", "message"),
+    [
+        (lambda p: p.crc_u8("2x", "smbus"), "'2x' is not a valid C identifier"),
+        (lambda p: p.crc_u8("a", "smbus"), "already has a field named 'a'"),
+        (lambda p: p.crc_u8("crc", "modbus"), "'modbus' is not one of those of u8: smbus"),
+        (lambda p: p.crc_u16("crc", "Modbus"), "modbus, ccitt_false, xmodem"),
+        (lambda p: p.crc_u32("crc", 32), "32 is not one of those of u32: crc32"),
+        (lambda p: p.crc_u8("crc", "smbus", start="b"), "start 'b' is not an earlier field"),
+        (lambda p: p.crc_u8("crc", "smbus", start="crc"), "start 'crc' is not an earlier field"),
+        (lambda p: p.crc_u16("crc", "modbus", endian="msb"), "endian must be 'little' or 'big'"),
+    ],
+)
+def test_wrong_crcs(add, message):
+    packet = Packet("msg")
+    packet.u8("a")
+    packet.reserved_u8()
+    with pytest.raises(ValueError, match=r"packet 'msg', field ") as error:
+        add(packet)
+    assert message in str(error.value)
+    assert len(fields_of(packet)) == 2
+
+
+def test_crc_needs_something_to_cover():
+    with pytest.raises(ValueError, match="field 'crc': a CRC needs at least one field before it"):
+        Packet("msg").crc_u8("crc", "smbus")
 
 
 def test_nested_packets():

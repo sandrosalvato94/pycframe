@@ -168,6 +168,39 @@ Protocol("motor", [report]).generate()
 They have no name and no member in the struct. Their value is 0 if not given: it is
 always written on pack, and ignored on unpack.
 
+### CRC
+
+A CRC is a field, added where it is on the wire. The method gives its size, the second
+argument the algorithm:
+
+```python
+from pycframe import Packet, Protocol
+
+status = Packet("status")
+status.u8("sync", const=0xAA)
+status.u8("mode")
+status.u32("rpm")
+status.crc_u16("crc", "modbus", start="mode")
+
+Protocol("motor", [status]).generate(pack_unpack=True)
+```
+
+It covers all the bytes before it in the same packet, or those from the field `start`:
+here `mode` and `rpm`. In a [nested packet](#nested-packets) it covers the bytes of that
+packet only, also when there is an array of them.
+
+| Method | Algorithm | CRC of `"123456789"` |
+|--------|-----------|----------------------|
+| `crc_u8` | `smbus` | `0xF4` |
+| `crc_u16` | `modbus` | `0x4B37` |
+| `crc_u16` | `ccitt_false` | `0x29B1` |
+| `crc_u16` | `xmodem` | `0x31C3` |
+| `crc_u32` | `crc32` | `0xCBF43926` |
+
+The struct has no member for it: pack computes the value, and unpack refuses a wrong
+one with `PCF_ERR_BAD_CRC`. A corrupted message can also give another error, for example
+if the wrong byte is a length.
+
 ### Nested packets
 
 A packet can be a field of other packets, alone or in an array:
@@ -256,7 +289,10 @@ Arrays can be nested up to three levels, such as an array inside an array of pac
 inside another one. The header alone has no limit.
 
 The folder also contains `motor_proto.c`, to be compiled with the firmware, and
-`pcf_runtime.h`, which is the same for all the protocols.
+`pcf_runtime.h`, which is the same for all the protocols. A protocol with a
+[CRC](#crc) has `pcf_runtime.c` too, to be compiled once. It contains all the
+algorithms: the ones not needed can be left out by defining, for every file, macros
+such as `PCF_NO_CRC32` or `PCF_NO_CRC16_MODBUS`.
 
 ### Generated files
 

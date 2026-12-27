@@ -7,6 +7,7 @@ from pycframe.types import (
     ArrayType,
     BitfieldType,
     Bits,
+    CrcType,
     EnumType,
     Field,
     Kind,
@@ -327,6 +328,50 @@ def test_field_can_override_the_endianness(type_, endian):
 def test_field_rejects_bad_definitions(name, type_, endian, message):
     with pytest.raises(ValueError, match=message):
         Field(name, type_, endian)
+
+
+def test_crc():
+    crc = CrcType(types.u16, "modbus", "a")
+    assert (crc.size, crc.min_size, crc.max_size) == (2, 2, 2)
+    assert StructType("msg", [Field("a", types.u8), Field("crc", crc, "big")]).size == 3
+
+
+@pytest.mark.parametrize(
+    ("base", "algorithm", "message"),
+    [
+        (types.u16, "ccitt", "'ccitt' is not one of those of u16: modbus, ccitt_false, xmodem"),
+        (types.u16, "crc32", "'crc32' is not one of those of u16"),
+        (types.u8, None, "None is not one of those of u8: smbus"),
+        (types.u64, "crc32", "no CRC algorithm gives"),
+        ("u8", "smbus", "no CRC algorithm gives 'u8'"),
+    ],
+)
+def test_crc_rejects_bad_definitions(base, algorithm, message):
+    with pytest.raises(ValueError, match=message):
+        CrcType(base, algorithm)
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ([Field("crc", CrcType(types.u8, "smbus"))], "needs at least one field before it"),
+        (
+            [
+                Field("a", types.u8),
+                Field("crc", CrcType(types.u8, "smbus", "b")),
+                Field("b", types.u8),
+            ],
+            "CRC start 'b' is not an earlier field",
+        ),
+        (
+            [Field("a", types.u8), Field("crc", CrcType(types.u8, "smbus", "crc"))],
+            "CRC start 'crc' is not an earlier field",
+        ),
+    ],
+)
+def test_struct_rejects_bad_crcs(fields, message):
+    with pytest.raises(ValueError, match=f"struct 'msg', field 'crc': .*{message}"):
+        StructType("msg", fields)
 
 
 def test_only_reserved_bits_can_have_no_name():

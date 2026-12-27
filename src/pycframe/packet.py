@@ -10,12 +10,14 @@ from pycframe.types import (
     BaseType,
     BitfieldType,
     Bits,
+    CrcType,
     EnumType,
     Field,
     StructType,
     VarArrayType,
     _check_c_name,
     _check_const,
+    _check_crc,
 )
 
 Endian = Literal["little", "big"]
@@ -201,6 +203,10 @@ class Packet:
     ``endian`` is given. An integer with ``const`` has always that value: another one
     is an error of the functions that pack and unpack the packet. The ``reserved_``
     methods add bytes with no meaning, without a name and a member in the C struct.
+
+    The ``crc_`` methods add the CRC of all the bytes before it in this packet, or of
+    those from the field ``start``. It has no member in the C struct either: pack
+    computes it and unpack checks it.
 
     A packet is complete when it is used, in a protocol or as a field of another
     packet: later fields are an error.
@@ -470,6 +476,32 @@ class Packet:
         """Add 8 bytes with no meaning, always written as ``value``."""
         self._add_reserved(types.u64, value, endian)
 
+    def crc_u8(self, name: str, algorithm: str, *, start: str | None = None) -> None:
+        """Add a CRC of 8 bits: ``"smbus"``."""
+        self._add(_crc, name, self, types.u8, algorithm, start)
+
+    def crc_u16(
+        self,
+        name: str,
+        algorithm: str,
+        *,
+        start: str | None = None,
+        endian: Endian | None = None,
+    ) -> None:
+        """Add a CRC of 16 bits: ``"modbus"``, ``"ccitt_false"`` or ``"xmodem"``."""
+        self._add(_crc, name, self, types.u16, algorithm, start, endian)
+
+    def crc_u32(
+        self,
+        name: str,
+        algorithm: str,
+        *,
+        start: str | None = None,
+        endian: Endian | None = None,
+    ) -> None:
+        """Add a CRC of 32 bits: ``"crc32"``."""
+        self._add(_crc, name, self, types.u32, algorithm, start, endian)
+
     def struct(self, name: str, packet: "Packet") -> None:
         """Add another packet, stored in a struct of its own type."""
         self._add(_struct_value, name, self, packet)
@@ -543,6 +575,22 @@ def _reserved(base: BaseType, value: int, endian: Endian | None) -> list[Field]:
     if endian is not None:
         _check_endian(endian)
     return [Field(None, BitfieldType(base, [Bits.reserved(base.size * 8, value)]), endian)]
+
+
+def _crc(
+    name: str,
+    packet: Packet,
+    base: BaseType,
+    algorithm: str,
+    start: str | None,
+    endian: Endian | None = None,
+) -> list[Field]:
+    _check_name(name, "field name")
+    if endian is not None:
+        _check_endian(endian)
+    type_ = CrcType(base, algorithm, start)
+    _check_crc(type_, [field.name for field in packet._fields])
+    return [Field(name, type_, endian)]
 
 
 def _struct_type(owner: Packet, packet: Packet) -> StructType:
@@ -649,7 +697,8 @@ class Protocol:
 
         With ``pack_unpack=True`` the header also declares the functions that pack
         and unpack the messages. They are written in ``<name>_proto.c``, together
-        with the runtime they need.
+        with the runtime they need: ``pcf_runtime.h`` and, if there is a CRC,
+        ``pcf_runtime.c``.
 
         A file that already has the same content is not written again, so that it
         does not cause a new compilation.
@@ -661,7 +710,7 @@ class Protocol:
         if pack_unpack:
             source = codec.generate_source(self.name, self._structs, self.endian)
             header = cgen.generate_header(self.name, self._structs, self._structs)
-            texts = {f"{base}.h": header, f"{base}.c": source, codec.RUNTIME: codec.read_runtime()}
+            texts = {f"{base}.h": header, f"{base}.c": source, **codec.runtime(self._structs)}
         else:
             texts = {f"{base}.h": self.generate_header()}
 

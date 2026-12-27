@@ -3,6 +3,7 @@
 #ifndef PCF_RUNTIME_H
 #define PCF_RUNTIME_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -20,7 +21,15 @@ typedef enum {
     PCF_ERR_GENERIC          /* unclassified error */
 } pcf_status_t;
 
-/* The functions are inline so that the compiler can avoid a call for every value. */
+/* CRCs, in pcf_runtime.c. Each one can be left out: see there. */
+
+uint8_t pcf_crc8_smbus(const uint8_t *data, size_t length);
+uint16_t pcf_crc16_modbus(const uint8_t *data, size_t length);
+uint16_t pcf_crc16_ccitt_false(const uint8_t *data, size_t length);
+uint16_t pcf_crc16_xmodem(const uint8_t *data, size_t length);
+uint32_t pcf_crc32(const uint8_t *data, size_t length);
+
+/* The next functions are inline so that the compiler can avoid a call for every value. */
 
 /* Integers on the wire, one byte at a time: le = little-endian, be = big-endian. */
 

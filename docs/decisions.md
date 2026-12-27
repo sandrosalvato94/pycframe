@@ -46,6 +46,10 @@ assigned in blocks by topic and are kept as they are (see `D-050`).
 | D-066 | 2026-12-25 | The default byte order is given by `Protocol(name, packets, endian="little")` and is **little-endian when omitted**. The methods of `Packet` for values of more than one byte have an optional `endian`; `Packet` itself has none. The automatic length of an array has the byte order of the array. This replaces the explicit default of D-018 and extends D-060. |
 | D-080 | 2026-12-26 | In `Packet`, an integer field has a fixed value with the parameter `const`: `u8("sync", const=0xAA)`. The header has a constant for it, `<PROTOCOL>_<MESSAGE>_<FIELD>`, also without pack/unpack, and the field **is also a member of the struct**. Both pack and unpack refuse another value with `PCF_ERR_BAD_CONST`. This extends D-022 and D-059. |
 | D-082 | 2026-12-27 | In `Packet`, bytes with no meaning are added with one method for each unsigned type, **without a name**: `reserved_u8(value=0)`, `reserved_u16(value=0, endian=None)`, `reserved_u32`, `reserved_u64`. As with reserved bits, they are written with the declared value, ignored on unpack and have no member in the struct. In the internal model they are a bitfield with nothing but reserved bits, the only field that can have no name. Such a bitfield is packed as a constant, without the variable `bits`. This extends D-016, D-022 and D-046. |
+| D-083 | 2026-12-27 | In `Packet`, a CRC is a field with one method for each size and the **name of the algorithm**: `crc_u16("crc", "modbus")`. Only the algorithms of PyCFrame can be used; an object with the parameters of any other one could be accepted later in the same place. This extends D-017 and D-059. |
+| D-084 | 2026-12-27 | A CRC covers **all the bytes before it**, or those from the field given with `start`: `crc_u16("crc", "modbus", start="mode")`. A CRC placed before its data is not supported. This extends D-083. |
+| D-085 | 2026-12-27 | A CRC has **no member in the C struct**: pack computes it, unpack checks it and gives `PCF_ERR_BAD_CRC`. This is the default: an option that adds the member will come only if a protocol needs it. This extends D-083. |
+| D-089 | 2026-12-27 | A **nested packet can have its own CRC**, also in an array. It covers the bytes from the beginning of that nested packet, or from its `start`. This extends D-065 and D-084. |
 
 ```
 Python packets ─┐
@@ -62,6 +66,7 @@ YAML (future) ──┘
 | D-022 | 2026-12-12 | **Encoding**: Endianness (default with per-field override); bitfields (including fields that cross byte boundaries, configurable bit order); constants and magic values (written on pack, checked on unpack); padding and reserved fields |
 | D-023 | 2026-12-12 | **Message level**: CRC / checksum; dispatch by message ID; physical scaling (`raw × factor + offset`) |
 | D-024 | 2026-12-12 | **Scaling**: The C struct holds the **raw** integer value. The generator emits `_to_phys()` / `_from_phys()` conversion functions, so no FPU is needed for pack/unpack. |
+| D-086 | 2026-12-27 | **CRC algorithms** of v1: `smbus` (8 bits), `modbus`, `ccitt_false` and `xmodem` (16 bits), `crc32` (32 bits). Each one is tested with its published check value. This extends D-023. |
 
 ## 4. Generated C code
 
@@ -94,6 +99,8 @@ YAML (future) ──┘
 | D-077 | 2026-12-26 | Pack refuses a group of bits with a value too large for its width, with the new status code **`PCF_ERR_BAD_BITS`**, instead of sending only the lowest bits. The code comes before `PCF_ERR_GENERIC`. This extends D-032. |
 | D-078 | 2026-12-26 | The fields of a nested packet are packed and unpacked **inside the functions of the message**, without functions for each struct. Arrays can be nested up to **three levels**, with the indexes `i`, `j` and `k`; the header has no limit. When the elements of an array have different sizes, pack computes the size of the message with a loop before it checks the buffer. |
 | D-079 | 2026-12-26 | The package description names both the data types and the pack/unpack functions, now that both are generated: "Generate C99 data types and pack/unpack functions from a Python description of serial protocol messages." This replaces D-058. |
+| D-087 | 2026-12-27 | The CRCs are in `pcf_runtime.c`, which is generated only if the protocol has one. It contains **all the algorithms**; each one is left out by defining a macro, such as `PCF_NO_CRC32`. A protocol that uses an algorithm left out stops the compiler with an `#error`. This extends D-036 and D-074. |
+| D-088 | 2026-12-27 | The CRCs are computed four bits at a time, with **tables of 16 values** (144 bytes in total): on a PC they take about one eighth of the time of one bit at a time, while tables of 256 values take half of it again but 2304 bytes. |
 
 ### API shape (D-031)
 
@@ -170,4 +177,4 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 
 ## 7. Open
 
-None.
+- Simple checksums, such as sum and XOR, which are part of v1 (D-023).
