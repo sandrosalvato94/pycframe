@@ -168,10 +168,10 @@ Protocol("motor", [report]).generate()
 They have no name and no member in the struct. Their value is 0 if not given: it is
 always written on pack, and ignored on unpack.
 
-### CRC
+### CRC and checksums
 
-A CRC is a field, added where it is on the wire. The method gives its size, the second
-argument the algorithm:
+A CRC, or a simple checksum, is a field, added where it is on the wire. The method
+gives its size, the second argument the algorithm:
 
 ```python
 from pycframe import Packet, Protocol
@@ -189,13 +189,17 @@ It covers all the bytes before it in the same packet, or those from the field `s
 here `mode` and `rpm`. In a [nested packet](#nested-packets) it covers the bytes of that
 packet only, also when there is an array of them.
 
-| Method | Algorithm | CRC of `"123456789"` |
-|--------|-----------|----------------------|
-| `crc_u8` | `smbus` | `0xF4` |
-| `crc_u16` | `modbus` | `0x4B37` |
-| `crc_u16` | `ccitt_false` | `0x29B1` |
-| `crc_u16` | `xmodem` | `0x31C3` |
-| `crc_u32` | `crc32` | `0xCBF43926` |
+| Method | Algorithm | Meaning | Result for `"123456789"` |
+|--------|-----------|---------|--------------------------|
+| `crc_u8` | `smbus` | CRC | `0xF4` |
+| `crc_u8` | `xor` | XOR of the bytes | `0x31` |
+| `crc_u8` | `sum` | Sum of the bytes, lowest 8 bits | `0xDD` |
+| `crc_u8` | `sum_ones` | The same with every bit inverted | `0x22` |
+| `crc_u8` | `sum_twos` | The same with the sign changed: added to the bytes it gives 0 | `0x23` |
+| `crc_u16` | `modbus` | CRC | `0x4B37` |
+| `crc_u16` | `ccitt_false` | CRC | `0x29B1` |
+| `crc_u16` | `xmodem` | CRC | `0x31C3` |
+| `crc_u32` | `crc32` | CRC | `0xCBF43926` |
 
 The struct has no member for it: pack computes the value, and unpack refuses a wrong
 one with `PCF_ERR_BAD_CRC`. A corrupted message can also give another error, for example
@@ -290,9 +294,9 @@ inside another one. The header alone has no limit.
 
 The folder also contains `motor_proto.c`, to be compiled with the firmware, and
 `pcf_runtime.h`, which is the same for all the protocols. A protocol with a
-[CRC](#crc) has `pcf_runtime.c` too, to be compiled once. It contains all the
-algorithms: the ones not needed can be left out by defining, for every file, macros
-such as `PCF_NO_CRC32` or `PCF_NO_CRC16_MODBUS`.
+[CRC or a checksum](#crc-and-checksums) has `pcf_runtime.c` too, to be compiled once.
+It contains all the algorithms: the ones not needed can be left out by defining, for
+every file, macros such as `PCF_NO_CRC32` or `PCF_NO_CRC8_XOR`.
 
 ### Generated files
 

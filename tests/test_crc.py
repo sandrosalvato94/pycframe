@@ -1,9 +1,11 @@
-"""Tests of the CRCs: runtime, position of the bytes covered, errors.
+"""Tests of the CRCs and checksums: runtime, position of the bytes covered, errors.
 
 The expected values come from a separate implementation, one bit at a time and with the
 parameters of the published catalogues, which is checked against their check values.
 """
 
+import functools
+import operator
 import random
 import subprocess
 from pathlib import Path
@@ -26,8 +28,19 @@ CATALOGUE = {
     "xmodem": (16, 0x1021, 0x0000, False, 0x0000, 0x31C3),
     "crc32": (32, 0x04C11DB7, 0xFFFFFFFF, True, 0xFFFFFFFF, 0xCBF43926),
 }
+# The checksums of 8 bits: how to compute them, check value of "123456789" worked by hand.
+CHECKSUMS = {
+    "xor": (lambda data: functools.reduce(operator.xor, data, 0), 0x31),
+    "sum": (lambda data: sum(data) % 256, 0xDD),
+    "sum_ones": (lambda data: 255 - sum(data) % 256, 0x22),
+    "sum_twos": (lambda data: -sum(data) % 256, 0x23),
+}
 FUNCTIONS = {
     "smbus": "crc8_smbus",
+    "xor": "crc8_xor",
+    "sum": "crc8_sum",
+    "sum_ones": "crc8_sum_ones",
+    "sum_twos": "crc8_sum_twos",
     "modbus": "crc16_modbus",
     "ccitt_false": "crc16_ccitt_false",
     "xmodem": "crc16_xmodem",
@@ -40,6 +53,8 @@ def reflect(value, bits):
 
 
 def crc(algorithm, data):
+    if algorithm in CHECKSUMS:
+        return CHECKSUMS[algorithm][0](data)
     bits, polynomial, value, reflected, final, _ = CATALOGUE[algorithm]
     for byte in data:
         value ^= (reflect(byte, 8) if reflected else byte) << (bits - 8)
@@ -50,7 +65,7 @@ def crc(algorithm, data):
 
 
 def crc_bytes(algorithm, data, endian="little"):
-    return crc(algorithm, data).to_bytes(CATALOGUE[algorithm][0] // 8, endian)
+    return crc(algorithm, data).to_bytes(CRC_ALGORITHMS[algorithm].size, endian)
 
 
 def link_protocol():
@@ -129,10 +144,14 @@ def check_message(folder, message, values, wire, *, free=()):
 
 
 def test_expected_values_are_those_of_the_catalogue():
-    assert list(CATALOGUE) == list(FUNCTIONS) == list(CRC_ALGORITHMS)
+    assert list(FUNCTIONS) == list(CRC_ALGORITHMS)
+    assert {*CATALOGUE, *CHECKSUMS} == {*CRC_ALGORITHMS}
     for algorithm, (bits, *_, check) in CATALOGUE.items():
         assert crc(algorithm, b"123456789") == check
         assert CRC_ALGORITHMS[algorithm].size * 8 == bits
+    for algorithm, (_, check) in CHECKSUMS.items():
+        assert crc(algorithm, b"123456789") == check
+        assert CRC_ALGORITHMS[algorithm].size == 1
 
 
 def test_functions_of_the_runtime(tmp_path):
@@ -161,6 +180,28 @@ def test_modbus_request(tmp_path):
     link_protocol().generate(tmp_path, pack_unpack=True)
     values = [("unit", "1u"), ("function", "3u"), ("address", "0u"), ("count", "10u")]
     check_message(tmp_path, "link_request", values, bytes.fromhex("01 03 0000 000A C5CD"))
+
+
+@pytest.mark.parametrize(
+    ("algorithm", "start", "wire"),
+    [
+        ("sum_twos", None, "01 03 0000 000A F2"),  # LRC of the same Modbus request
+        ("sum_ones", "c", "FF FF 01 02 01 FB"),  # ping of a Dynamixel 1.0 servo
+        ("xor", "b", "AA 10 01 0F 1E"),
+        ("sum", "b", "AA F0 0F 03 02"),  # the sum is 0x102
+    ],
+)
+def test_checksums(tmp_path, algorithm, start, wire):
+    wire = bytes.fromhex(wire)
+    names = "abcdefg"[: len(wire) - 1]
+    packet = Packet("msg")
+    for name in names:
+        packet.u8(name)
+    packet.crc_u8("check", algorithm, start=start)
+    Protocol("app", [packet]).generate(tmp_path, pack_unpack=True)
+    values = [(name, f"{byte}u") for name, byte in zip(names, wire)]
+    free = range(names.index(start)) if start else ()
+    check_message(tmp_path, "app_msg", values, wire, free=free)
 
 
 def test_nested_crcs(tmp_path):
@@ -289,19 +330,32 @@ def test_crc_in_three_levels_of_arrays(tmp_path):
 def test_functions_left_out(tmp_path):
     link_protocol().generate(tmp_path, pack_unpack=True)
 
-    def compile_with(source, *macros):
+    def compile_with(source, *macros, mode="-fsyntax-only"):
         options = [f"-D{macro}" for macro in macros]
-        command = [COMPILER, *FLAGS, "-fsyntax-only", *options, source]
+        command = [COMPILER, *FLAGS, mode, *options, source]
         return subprocess.run(command, check=False, cwd=tmp_path, capture_output=True, text=True)
 
     macros = [f"PCF_NO_{function.upper()}" for function in FUNCTIONS.values()]
-    # What is left has neither unused functions nor missing tables.
-    for left_out in ([], macros, *([macro] for macro in macros)):
+    # All the functions, none, all but one and one alone: what is left compiles.
+    only_one = [[other for other in macros if other != macro] for macro in macros]
+    for left_out in ([], macros, *([macro] for macro in macros), *only_one):
         result = compile_with("pcf_runtime.c", *left_out)
         assert result.returncode == 0, result.stderr
+        text = compile_with("pcf_runtime.c", *left_out, mode="-E").stdout
+        for macro, function in zip(macros, FUNCTIONS.values()):
+            definition = f" pcf_{function}(const uint8_t *data, size_t length)\n{{"
+            assert (definition in text) == (macro not in left_out)
+        # The internal functions are there only for the ones that call them.
+        for internal, users in {
+            "sum_bytes": ("CRC8_SUM", "CRC8_SUM_ONES", "CRC8_SUM_TWOS"),
+            "crc16_1021": ("CRC16_CCITT_FALSE", "CRC16_XMODEM"),
+        }.items():
+            needed = any(f"PCF_NO_{user}" not in left_out for user in users)
+            assert (f"{internal}(" in text) == needed
+    used = {"crc8_smbus", "crc16_modbus", "crc16_xmodem", "crc32"}
     for macro, function in zip(macros, FUNCTIONS.values()):
         result = compile_with("link_proto.c", macro)
-        if function == "crc16_ccitt_false":  # not used by this protocol
+        if function not in used:
             assert result.returncode == 0, result.stderr
         else:
             assert f"link_proto.c uses pcf_{function}(): do not define {macro}" in result.stderr

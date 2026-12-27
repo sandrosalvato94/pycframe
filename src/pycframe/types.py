@@ -361,15 +361,25 @@ class BitfieldType(_FixedSize):
         return tuple(shifts)
 
 
-# Size of the result of each CRC. The parameters are in the C runtime.
+# Size of the result of each CRC or simple checksum, computed by the C runtime.
 CRC_ALGORITHMS: Mapping[str, BaseType] = MappingProxyType(
-    {"smbus": u8, "modbus": u16, "ccitt_false": u16, "xmodem": u16, "crc32": u32}
+    {
+        "smbus": u8,
+        "xor": u8,
+        "sum": u8,
+        "sum_ones": u8,
+        "sum_twos": u8,
+        "modbus": u16,
+        "ccitt_false": u16,
+        "xmodem": u16,
+        "crc32": u32,
+    }
 )
 
 
 @dataclass(frozen=True)
 class CrcType(_FixedSize):
-    """The CRC of the bytes before it, in the same struct.
+    """The CRC, or simple checksum, of the bytes before it in the same struct.
 
     ``start`` is the first field covered, None for the beginning of the struct.
     The C struct has no member for it: pack computes the value, unpack checks it.
