@@ -443,11 +443,9 @@ pcf_status_t motor_report_pack(const motor_report_t *msg,
                ((uint32_t)msg->flags.load << 8);
         pcf_put_u16_be(&buf[pos], (uint16_t)bits);
         pos += 2u;
-        bits = 0xA5u;
-        buf[pos] = (uint8_t)bits;
+        buf[pos] = 0xA5u;
         pos += 1u;
-        bits = 0u;
-        buf[pos] = (uint8_t)bits;
+        buf[pos] = 0u;
         pos += 1u;
 
         *out_len = pos;

@@ -343,6 +343,11 @@ class BitfieldType(_FixedSize):
         return self.base.size
 
     @property
+    def is_reserved(self) -> bool:
+        """Tell if every bit is reserved."""
+        return all(group.name is None for group in self.bits)
+
+    @property
     def shifts(self) -> tuple[int, ...]:
         """Position of the lowest bit of each group, in the order of ``bits``."""
         shifts = []

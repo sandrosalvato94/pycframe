@@ -291,13 +291,12 @@ def _add_sizes(values: Iterable[_Value]) -> list[str]:
 def _unpack(protocol: str, message: StructType, values: Sequence[_Value]) -> str:
     min_size = _size_macros(protocol, message)[0]
     reads = [line for value in values for line in value.unpack()] + ["", "*consumed = pos;"]
-    named = [value for value in _walk(values) if any(group.name for group, _ in value.groups)]
     levels = sorted({value.level for value in _walk(values) if value.counter})
     body = ["size_t pos = 0u;"]
     if levels:
         body.append(f"size_t needed = {min_size};")
         body += [f"size_t {_LOOPS[level][1]};" for level in levels]
-    body += [*_bits_variable(named), ""]
+    body += [*_bits_variable(values), ""]
     first_pass = _first_pass(protocol, values)
     if first_pass:
         body += ["/* First pass: checks only. */", *first_pass, ""]
@@ -392,7 +391,8 @@ def _number(value: int, base: str = "") -> str:
 
 def _bits_variable(values: Sequence[_Value]) -> list[str]:
     """Return the declaration of the integer that holds the groups of the bitfields."""
-    sizes = [value.size for value in _walk(values) if value.groups]
+    # Reserved bits alone are constants, written without the integer.
+    sizes = [value.size for value in _walk(values) if any(group.name for group, _ in value.groups)]
     if not sizes:
         return []
     return ["uint64_t bits;" if max(sizes) == 8 else "uint32_t bits;"]
@@ -400,6 +400,14 @@ def _bits_variable(values: Sequence[_Value]) -> list[str]:
 
 def _join_bits(value: _Value) -> list[str]:
     """Return the statements that write a bitfield in the buffer."""
+    base = value.type_.base
+    if value.type_.is_reserved:
+        number = sum(group.reserved_value << shift for group, shift in value.groups)
+        constant = _number(number, "#X") if number else "0u"
+        if base.size == 1:
+            return [f"buf[pos] = {constant};"]
+        return [f"pcf_put_{base.name}_{value.order}(&buf[pos], {constant});"]
+
     word = "uint64_t" if value.type_.size == 8 else "uint32_t"
     terms = []
     for group, shift in value.groups:
@@ -412,10 +420,9 @@ def _join_bits(value: _Value) -> list[str]:
         terms.append(f"({term} << {shift})" if shift else term)
 
     # Aligned after "bits = ", one group for each line.
-    lines = [f"{'' if i == 0 else ' ' * 7}{term} |" for i, term in enumerate(terms or ["0u"])]
+    lines = [f"{'' if i == 0 else ' ' * 7}{term} |" for i, term in enumerate(terms)]
     lines[0] = f"bits = {lines[0]}"
     lines[-1] = lines[-1].removesuffix(" |") + ";"
-    base = value.type_.base
     if base.size == 1:
         return [*lines, "buf[pos] = (uint8_t)bits;"]
     return [*lines, f"pcf_put_{base.name}_{value.order}(&buf[pos], ({base.c_type})bits);"]
