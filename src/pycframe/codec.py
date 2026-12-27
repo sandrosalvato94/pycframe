@@ -7,9 +7,12 @@ from typing import Literal
 
 from pycframe.cgen import (
     _INDENT,
+    _collect,
     _common_signature,
     _const_macro,
     _enum_constant,
+    _scaled_fields,
+    _scaling_signatures,
     _signatures,
     _size_macros,
 )
@@ -21,6 +24,7 @@ from pycframe.types import (
     Bits,
     CrcType,
     EnumType,
+    Field,
     Kind,
     StructType,
     VarArrayType,
@@ -98,6 +102,9 @@ def generate_source(
     for message, group in zip(messages, values):
         parts.append(_pack(protocol, message, group))
         parts.append(_unpack(protocol, message, group))
+    for struct, field in _scaled_fields(_collect(messages)[0]):
+        parts.append(_to_phys(protocol, struct, field))
+        parts.append(_from_phys(protocol, struct, field))
     known = [message for message in messages if message.id]
     if known:
         parts.append(_unpack_any(protocol, known, endian))
@@ -409,6 +416,76 @@ def _unpack(protocol: str, message: StructType, values: Sequence[_Value]) -> str
         body += reads
     checks = [(f"buf_len < {min_size}", "PCF_ERR_BUF_TOO_SMALL")]
     return _function(_signatures(protocol, message)[1], "consumed", checks, body)
+
+
+def _phys_number(value: float, field: Field) -> str:
+    """Return a C constant of the physical type of the field."""
+    return f"{value!r}f" if field.scale.phys_type == "float" else repr(value)
+
+
+def _to_phys(protocol: str, struct: StructType, field: Field) -> str:
+    """Return the function that converts a raw value into the physical one."""
+    scale = field.scale
+    value = f"({scale.phys_type})raw"
+    if scale.factor != 1:
+        value = f"{value} * {_phys_number(scale.factor, field)}"
+    if scale.offset:
+        value = f"({value})" if scale.factor != 1 else value
+        sign = "+" if scale.offset > 0 else "-"
+        value = f"{value} {sign} {_phys_number(abs(scale.offset), field)}"
+    signature = _scaling_signatures(protocol, struct, field)[0]
+    return f"{signature}\n{{\n{_INDENT}return {value};\n}}\n"
+
+
+def _from_phys(protocol: str, struct: StructType, field: Field) -> str:
+    """Return the function that converts a physical value into the nearest raw one."""
+    scale, type_ = field.scale, field.type
+    if isinstance(type_, (ArrayType, VarArrayType)):
+        type_ = type_.element
+    phys = scale.phys_type
+    value = "phys"
+    if scale.offset:
+        # The opposite sign of the other function.
+        sign = "-" if scale.offset > 0 else "+"
+        value = f"phys {sign} {_phys_number(abs(scale.offset), field)}"
+    if scale.factor != 1:
+        value = f"({value})" if scale.offset else value
+        value = f"{value} / {_phys_number(scale.factor, field)}"
+
+    low, high = type_.min_value, type_.max_value
+    # A limit between two integers needs one bit more than the integer. Without it the
+    # numbers of the physical type near the limit have no decimals.
+    has_half = type_.size * 8 < (24 if phys == "float" else 53)
+    above = f"value > {_phys_number(low - 0.5, field)}"
+    if low and not has_half:
+        above = f"value >= {_phys_number(float(low), field)}"
+    below = _phys_number(high + 0.5 if has_half else float(high + 1), field)
+
+    # Adding 0.5 before the conversion would be wrong for the largest numbers of the type.
+    decimals = f"(value - ({phys})rounded)"
+    half = _phys_number(0.5, field)
+    rounding = _if(f"{decimals} >= {half}", ["rounded++;"])
+    if low:
+        rounding[-1] = f"}} else if ({decimals} <= -{half}) {{"
+        rounding += [f"{_INDENT}rounded--;", "}"]
+    convert = [f"{type_.c_type} rounded = ({type_.c_type})value;", "", *rounding, "*raw = rounded;"]
+    statements = [
+        f"{phys} value = {value};",
+        "",
+        "/* The condition is false for NaN too. */",
+        *_if_chain(
+            [(f"({above}) && (value < {below})", convert)], ["status = PCF_ERR_OUT_OF_RANGE;"]
+        ),
+    ]
+    body = [
+        "pcf_status_t status = PCF_OK;",
+        "",
+        *_if_chain([("raw == NULL", ["status = PCF_ERR_NULL_PTR;"])], statements),
+        "",
+        "return status;",
+    ]
+    signature = _scaling_signatures(protocol, struct, field)[1]
+    return "\n".join([signature, "{", *_indented(body), "}", ""])
 
 
 def _unpack_any(protocol: str, messages: Sequence[StructType], endian: str) -> str:

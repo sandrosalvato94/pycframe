@@ -5,6 +5,7 @@ it. Endianness is not part of the type: it belongs to the message or to the
 field.
 """
 
+import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -432,6 +433,42 @@ def _check_id_place(previous: "Iterable[Field]") -> None:
             raise ValueError(f"an ID cannot come after {field.name!r}, which has a variable size")
 
 
+# Smallest and largest absolute value of the C types, without the subnormal numbers.
+_PHYS_LIMITS = {
+    "float": (1.1754943508222875e-38, 3.4028234663852886e38),
+    "double": (2.2250738585072014e-308, 1.7976931348623157e308),
+}
+
+
+@dataclass(frozen=True)
+class Scale:
+    """How to turn the raw integer of a field into a physical value and back.
+
+    The physical value is ``raw * factor + offset``. ``phys_type`` is the C type that
+    holds it: a float has 24 bits of precision, not enough for every integer of 32 bits.
+    """
+
+    phys_type: Literal["float", "double"]
+    factor: float = 1.0
+    offset: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.phys_type not in ("float", "double"):
+            raise ValueError(f"phys_type must be 'float' or 'double', not {self.phys_type!r}")
+        smallest, largest = _PHYS_LIMITS[self.phys_type]
+        for what in ("factor", "offset"):
+            number = getattr(self, what)
+            if not isinstance(number, (int, float)) or isinstance(number, bool):
+                raise ValueError(f"{what} {number!r} is not a number")
+            if isinstance(number, float) and not math.isfinite(number):
+                raise ValueError(f"{what} {number} is not a finite number")
+            if number != 0 and not smallest <= abs(number) <= largest:
+                raise ValueError(f"{what} {number} does not fit in a {self.phys_type}")
+            object.__setattr__(self, what, float(number))
+        if self.factor == 0:
+            raise ValueError("factor cannot be 0")
+
+
 @dataclass(frozen=True)
 class Field:
     """A named value inside a struct.
@@ -440,7 +477,8 @@ class Field:
     array it applies to each element. ``const`` is the only value an integer
     can have on the wire; None accepts all of them. Only a bitfield with nothing
     but reserved bits can have None as name: it has no member in the C struct.
-    ``is_id`` tells that the constant is the ID of the message.
+    ``is_id`` tells that the constant is the ID of the message. ``scale`` belongs to an
+    integer, or to each element of an array of integers.
     """
 
     name: str | None
@@ -448,6 +486,7 @@ class Field:
     endian: Literal["little", "big"] | None = None
     const: int | None = None
     is_id: bool = False
+    scale: Scale | None = None
 
     def __post_init__(self) -> None:
         if self.name is not None:
@@ -466,6 +505,11 @@ class Field:
                 raise ValueError(f"field {self.name!r}: {error}") from None
         if self.is_id and self.const is None:
             raise ValueError(f"field {self.name!r}: an ID needs a const value")
+        if self.scale is not None:
+            is_array = isinstance(self.type, (ArrayType, VarArrayType))
+            scaled = self.type.element if is_array else self.type
+            if not isinstance(scaled, BaseType) or scaled.min_value is None:
+                raise ValueError(f"field {self.name!r}: only integers can have a scale")
         if self.endian is None:
             return
         if self.endian not in ("little", "big"):

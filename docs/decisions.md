@@ -53,6 +53,8 @@ assigned in blocks by topic and are kept as they are (see `D-050`).
 | D-090 | 2026-12-27 | Simple checksums are added with the **same methods as the CRCs**: `crc_u8("check", "xor")`. They have the same `start`, the same error and no member in the C struct. This extends D-083. |
 | D-092 | 2026-12-27 | In `Packet`, the ID of a message is a field with its own methods: `id_u8("opcode", 0x21)`, `id_u16`, `id_u32`. It is a constant as in D-080, and its **name is free**. The IDs of a protocol have the same name, type, byte order and position, always before any part of variable size. A packet with an ID can only be a message, not a field of another one. This extends D-017 and D-023. |
 | D-095 | 2026-12-27 | A protocol can also have **messages without an ID**. They are left out of `<protocol>_unpack()`, and a comment in the header lists them. This extends D-092. |
+| D-096 | 2026-12-27 | In `Packet`, the scaling of D-024 is given on the field, with `factor` and `offset`: `u16("voltage", factor=0.01, phys_type="float")`. It is for integers and arrays of integers, where it applies to each element. This extends D-024 and D-059. |
+| D-097 | 2026-12-27 | The C type of the physical value is **always given** with `phys_type`, `"float"` or `"double"`: there is no default. A `float` has 24 bits of precision, so it can be wrong for integers of 32 and 64 bits; it is accepted for them, as a choice of the user. This extends D-096. |
 
 ```
 Python packets ─┐
@@ -107,6 +109,7 @@ YAML (future) ──┘
 | D-088 | 2026-12-27 | The CRCs are computed four bits at a time, with **tables of 16 values** (144 bytes in total): on a PC they take about one eighth of the time of one bit at a time, while tables of 256 values take half of it again but 2304 bytes. |
 | D-093 | 2026-12-27 | With at least one ID, pack/unpack also generates `<protocol>_message_t`, with the ID and a **`union` of the messages** named `data`, and `<protocol>_unpack()`, which reads the ID and calls the unpack function of that message. An unknown ID gives `PCF_ERR_UNKNOWN_ID`. The `union` is an exception to the advice of MISRA C:2012 (D-034). This replaces the `telemetry_dispatch()` of D-037. |
 | D-094 | 2026-12-27 | In `<protocol>_message_t` the ID has the **name chosen by the user** (`message.opcode`), which therefore cannot be `data`. No packet can be named `message` when there are IDs. This extends D-093. |
+| D-098 | 2026-12-27 | `_to_phys()` returns the physical value. `_from_phys()` returns a status and writes the **nearest raw value** through a pointer; a value that does not fit in the field, or NaN, gives the new status code **`PCF_ERR_OUT_OF_RANGE`** and nothing is written. The code comes before `PCF_ERR_GENERIC`. Both are generated only with pack/unpack. This extends D-024 and D-032. |
 
 ### API shape (D-031)
 
@@ -134,6 +137,7 @@ typedef enum {
     PCF_ERR_BAD_ENUM,        /* value not allowed for an enum */
     PCF_ERR_UNKNOWN_ID,      /* dispatch: unknown message ID */
     PCF_ERR_BAD_BITS,        /* value too large for its group of bits (D-077) */
+    PCF_ERR_OUT_OF_RANGE,    /* physical value that does not fit in its field (D-098) */
     PCF_ERR_GENERIC          /* unclassified error */
 } pcf_status_t;
 ```
