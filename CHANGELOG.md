@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.0rc1 - 2026-12-27
+## 0.1.0rc2 - 2026-12-27
 
-First release candidate.
+Second release candidate.
 
 ### Added
 
@@ -24,3 +24,4 @@ Generated C99 code:
 - Function that reads the ID of a message and unpacks the right one.
 - Functions that convert raw values into physical ones and back.
 - Runtime shared by all the protocols, without dynamic memory.
+- Functions that can be called from C++ too.
