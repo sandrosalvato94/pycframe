@@ -199,7 +199,8 @@ class Packet:
 
     Fields of more than one byte follow the byte order of the protocol, unless
     ``endian`` is given. An integer with ``const`` has always that value: another one
-    is an error of the functions that pack and unpack the packet.
+    is an error of the functions that pack and unpack the packet. The ``reserved_``
+    methods add bytes with no meaning, without a name and a member in the C struct.
 
     A packet is complete when it is used, in a protocol or as a field of another
     packet: later fields are an error.
@@ -208,7 +209,7 @@ class Packet:
     def __init__(self, name: str) -> None:
         _check_name(name, "packet name")
         self.name = name
-        self._fields: dict[str, Field | Bitfield] = {}
+        self._fields: list[Field | Bitfield] = []
         self._complete = False
 
     def u8(self, name: str, *, const: int | None = None) -> None:
@@ -453,6 +454,22 @@ class Packet:
         """Add groups of bits stored in an unsigned integer of 64 bits."""
         return self._add_bitfield(name, types.u64, bit_order, endian)
 
+    def reserved_u8(self, value: int = 0) -> None:
+        """Add a byte with no meaning, always written as ``value``."""
+        self._add_reserved(types.u8, value)
+
+    def reserved_u16(self, value: int = 0, *, endian: Endian | None = None) -> None:
+        """Add 2 bytes with no meaning, always written as ``value``."""
+        self._add_reserved(types.u16, value, endian)
+
+    def reserved_u32(self, value: int = 0, *, endian: Endian | None = None) -> None:
+        """Add 4 bytes with no meaning, always written as ``value``."""
+        self._add_reserved(types.u32, value, endian)
+
+    def reserved_u64(self, value: int = 0, *, endian: Endian | None = None) -> None:
+        """Add 8 bytes with no meaning, always written as ``value``."""
+        self._add_reserved(types.u64, value, endian)
+
     def struct(self, name: str, packet: "Packet") -> None:
         """Add another packet, stored in a struct of its own type."""
         self._add(_struct_value, name, self, packet)
@@ -473,29 +490,37 @@ class Packet:
         endian: Endian | None = None,
     ) -> Bitfield:
         self._add(_bitfield, name, self, base, bit_order, endian)
-        return self._fields[name]
+        return self._fields[-1]
+
+    def _add_reserved(self, base: BaseType, value: int, endian: Endian | None = None) -> None:
+        self._extend(f"reserved_{base.name}", _reserved, base, value, endian)
 
     def _add(
         self, make_fields: Callable[..., list[Field | Bitfield]], name: str, *arguments: object
     ) -> None:
-        label = f"packet {self.name!r}, field {name!r}"
+        self._extend(f"field {name!r}", make_fields, name, *arguments)
+
+    def _extend(
+        self, what: str, make_fields: Callable[..., list[Field | Bitfield]], *arguments: object
+    ) -> None:
+        label = f"packet {self.name!r}, {what}"
         if self._complete:
             raise ValueError(f"{label}: the packet is complete, it is already used")
         try:
-            fields = make_fields(name, *arguments)
+            fields = make_fields(*arguments)
         except ValueError as error:
             raise ValueError(f"{label}: {error}") from None
+        names = {field.name for field in self._fields if field.name is not None}
         for field in fields:
-            if field.name in self._fields:
+            if field.name in names:
                 raise ValueError(f"{label}: the packet already has a field named {field.name!r}")
-        self._fields.update({field.name: field for field in fields})
+        self._fields += fields
 
     def _to_struct(self) -> StructType:
         if not self._fields:
             raise ValueError(f"packet {self.name!r} has no fields")
-        fields = self._fields.values()
         return StructType(
-            self.name, [f._to_field() if isinstance(f, Bitfield) else f for f in fields]
+            self.name, [f._to_field() if isinstance(f, Bitfield) else f for f in self._fields]
         )
 
 
@@ -512,6 +537,12 @@ def _bitfield(
     if endian is not None:
         _check_endian(endian)
     return [Bitfield(packet, name, base, bit_order, endian)]
+
+
+def _reserved(base: BaseType, value: int, endian: Endian | None) -> list[Field]:
+    if endian is not None:
+        _check_endian(endian)
+    return [Field(None, BitfieldType(base, [Bits.reserved(base.size * 8, value)]), endian)]
 
 
 def _struct_type(owner: Packet, packet: Packet) -> StructType:

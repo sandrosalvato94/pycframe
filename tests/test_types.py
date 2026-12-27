@@ -329,6 +329,15 @@ def test_field_rejects_bad_definitions(name, type_, endian, message):
         Field(name, type_, endian)
 
 
+def test_only_reserved_bits_can_have_no_name():
+    spare = Field(None, BitfieldType(types.u16, [Bits.reserved(4, 1), Bits.reserved(12)]), "big")
+    # More than one in the same struct is not a repeated name.
+    assert StructType("msg", [spare, Field("a", types.u8), spare]).size == 5
+    for type_ in (types.u8, BitfieldType(types.u8, STATUS_BITS), "u8"):
+        with pytest.raises(ValueError, match="only a field with nothing but reserved bits"):
+            Field(None, type_)
+
+
 @pytest.mark.parametrize(
     ("struct", "min_size", "max_size", "size"),
     [

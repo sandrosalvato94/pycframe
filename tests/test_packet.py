@@ -377,6 +377,57 @@ def test_missing_bits_are_found_by_the_protocol():
         flags.bit("late")
 
 
+@pytest.mark.parametrize("name", INTEGERS[:4])
+def test_every_unsigned_type_has_its_reserved_method(name):
+    base = getattr(types, name)
+    packet = Packet("msg")
+    reserved = getattr(packet, f"reserved_{name}")
+    reserved()
+    packet.u8("a")
+    reserved(base.max_value)
+    expected = [
+        Field(None, BitfieldType(base, [Bits.reserved(base.size * 8)])),
+        Field("a", types.u8),
+        Field(None, BitfieldType(base, [Bits.reserved(base.size * 8, base.max_value)])),
+    ]
+    if name != "u8":
+        for endian in ("little", "big"):
+            reserved(1, endian=endian)
+            type_ = BitfieldType(base, [Bits.reserved(base.size * 8, 1)])
+            expected.append(Field(None, type_, endian))
+    assert Protocol("app", [packet])._structs == [StructType("msg", expected)]
+    assert header_of(packet) == header_of_model(Field("a", types.u8))
+
+
+@pytest.mark.parametrize(
+    ("add", "message"),
+    [
+        (lambda p: p.reserved_u8(256), "reserved_u8: .*value 256 does not fit in 8 bits"),
+        (lambda p: p.reserved_u16(-1), "reserved_u16: .*value -1 does not fit in 16 bits"),
+        (lambda p: p.reserved_u32(1 << 32), "reserved_u32: .* does not fit in 32 bits"),
+        (lambda p: p.reserved_u64("0"), "reserved_u64: .*value '0' is not an integer"),
+        (lambda p: p.reserved_u16(endian="msb"), "reserved_u16: endian must be 'little' or 'big'"),
+    ],
+)
+def test_wrong_reserved_bytes(add, message):
+    packet = Packet("msg")
+    packet.u8("a")
+    with pytest.raises(ValueError, match=f"^packet 'msg', {message}"):
+        add(packet)
+    assert fields_of(packet) == (Field("a", types.u8),)
+    with pytest.raises(ValueError, match="reserved_u8: the packet is complete"):
+        packet.reserved_u8()
+
+
+def test_packet_of_reserved_bytes_alone(tmp_path):
+    packet = Packet("msg")
+    packet.reserved_u32()
+    protocol = Protocol("app", [packet])
+    with pytest.raises(ValueError, match="'msg' has only reserved bits: it would be empty in C"):
+        protocol.generate(tmp_path / "output", pack_unpack=True)
+    assert not (tmp_path / "output").exists()
+
+
 def test_nested_packets():
     reading = new_reading()
     log = Packet("log")

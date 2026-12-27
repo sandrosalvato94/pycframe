@@ -600,6 +600,87 @@ def test_bitfields(tmp_path):
     run_c(tmp_path)
 
 
+# For each type: value and its bytes from the most significant one.
+RESERVED = {
+    "u16": (0x1234, "12 34"),
+    "u32": (0x01020384, "01 02 03 84"),
+    "u64": (0x0102030405060788, "01 02 03 04 05 06 07 88"),
+}
+
+
+@pytest.mark.parametrize("endian", ["little", "big"])
+def test_reserved_bytes(tmp_path, endian):
+    item = Packet("item")
+    item.u8("x")
+    item.reserved_u8(0xA5)
+    packet = Packet("msg")
+    packet.reserved_u8(0x11)
+    packet.u8("a")
+    wire = ["11", "01"]
+    for type_, (value, big) in RESERVED.items():
+        for order in (None, "little", "big"):
+            getattr(packet, f"reserved_{type_}")(value, endian=order)
+            wire += big.split() if (order or endian) == "big" else big.split()[::-1]
+    packet.struct("one", item)
+    packet.array_struct("fixed", item, 2)
+    packet.array_struct("variable", item, 3, var_length=True)
+    packet.reserved_u16()
+    packet.enum_u8("mode", Enum("mode", {"IDLE": 0, "RUN": 1}))
+    packet.reserved_u8()
+    wire += ["02", "A5", "03", "A5", "04", "A5"]
+    wire += ["02", "05", "A5", "06", "A5", "00", "00", "01", "00"]
+    size = len(wire)
+    # Everything but a, the x of each item, the length and the mode.
+    used = [1, *(size - i for i in (15, 13, 11, 9, 8, 6, 2))]
+    Protocol("app", [packet], endian=endian).generate(tmp_path, pack_unpack=True)
+    names = ["a", "one.x", "fixed[0].x", "fixed[1].x", "variable[0].x", "variable[1].x"]
+    values = [*zip(names, range(1, 7)), ("variable_length", 2), ("mode", 1)]
+    lines = [
+        f"static const uint8_t wire[{size}] = {{{c_bytes(''.join(wire))}}};",
+        "static app_msg_t in, out, old;",
+        "static uint8_t buf[APP_MSG_MAX_SIZE];",
+        f"uint8_t bad[{size}];",
+        "size_t length = 0u;",
+        "size_t i;",
+        "memset(&old, 0x55, sizeof old);",
+        f"CHECK(APP_MSG_MIN_SIZE == {size - 4}u && APP_MSG_MAX_SIZE == {size + 2}u);",
+        *(f"in.{name} = {value}u;" for name, value in values),
+        f"CHECK(pack_exact(&in, {size}u, &length, buf) == PCF_OK && length == {size}u);",
+        *(f"CHECK(buf[{i}] == wire[{i}]);" for i in range(size)),
+        # The value of the reserved bytes does not matter on unpack.
+        *(f"buf[{i}] ^= 0xFFu;" for i in range(size) if i not in used),
+        "out = old;",
+        f"CHECK(unpack_exact(&out, buf, {size}u, &length) == PCF_OK && length == {size}u);",
+        *(f"CHECK(out.{name} == {value}u);" for name, value in values),
+        f"for (i = 0u; i < {size}u; i++) {{",
+        "    CHECK_UNPACK_ERROR(wire, i, PCF_ERR_BUF_TOO_SMALL);",
+        "    CHECK_PACK_ERROR(i, PCF_ERR_BUF_TOO_SMALL);",
+        "}",
+        f"CHECK_WRONG_BYTE({size - 2}, 2u, PCF_ERR_BAD_ENUM);",
+        "CHECK(valid_messages == 0);",
+    ]
+    helpers = exact_helpers("app_msg").replace("motor_proto.h", "app_proto.h")
+    write_main(tmp_path, helpers, "\n".join(f"    {line}" for line in lines))
+    run_c(tmp_path)
+
+
+def test_reserved_bytes_do_not_need_the_bits_variable(tmp_path):
+    packet = Packet("msg")
+    packet.u8("a")
+    packet.reserved_u64(1)
+    Protocol("app", [packet]).generate(tmp_path / "alone", pack_unpack=True)
+    assert "bits" not in (tmp_path / "alone" / "app_proto.c").read_text(encoding="utf-8")
+
+    packet = Packet("msg")
+    packet.reserved_u64(1)
+    packet.bitfield_u8("flags").bits("level", 8)
+    Protocol("app", [packet]).generate(tmp_path / "mixed", pack_unpack=True)
+    source = (tmp_path / "mixed" / "app_proto.c").read_text(encoding="utf-8")
+    # Its size is that of the bitfield, not of the reserved bytes.
+    assert source.count("uint32_t bits;") == 2
+    assert "uint64_t bits;" not in source
+
+
 def test_nested_packets_of_variable_size(tmp_path):
     motor_protocol().generate(tmp_path, pack_unpack=True)
     # last: unit, length, 1 value; log: length, an empty reading, one with 2 values; code

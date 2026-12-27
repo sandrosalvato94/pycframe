@@ -148,6 +148,26 @@ The groups must fill the integer exactly: unused bits are declared with
 with `bitfield_u8("flags", bit_order="msb")`. In C the field is a sub-struct with
 one member per group, such as `flags.mode`; reserved bits have no member.
 
+### Reserved bytes
+
+Bytes with no meaning, such as the padding before a `u32`, are added with
+`reserved_u8`..`reserved_u64`:
+
+```python
+from pycframe import Packet, Protocol
+
+report = Packet("report")
+report.u8("mode")
+report.reserved_u8()
+report.reserved_u16(0x1234, endian="big")
+report.u32("rpm")
+
+Protocol("motor", [report]).generate()
+```
+
+They have no name and no member in the struct. Their value is 0 if not given: it is
+always written on pack, and ignored on unpack.
+
 ### Nested packets
 
 A packet can be a field of other packets, alone or in an array:
@@ -225,7 +245,7 @@ A field with `const` that has another value is refused by both functions, with
 `PCF_ERR_BAD_CONST`.
 
 A group of a bitfield with a value too large for its bits is refused by pack, with
-`PCF_ERR_BAD_BITS`. Reserved bits are ignored on unpack.
+`PCF_ERR_BAD_BITS`. Reserved bits and bytes are ignored on unpack.
 
 Of a variable-length array only the valid elements are on the wire, and the buffer
 needs only the bytes of the message; `MOTOR_STATUS_MAX_SIZE` is always enough. A

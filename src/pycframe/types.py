@@ -377,16 +377,20 @@ class Field:
 
     ``endian`` overrides the default of the protocol; None keeps it. In an
     array it applies to each element. ``const`` is the only value an integer
-    can have on the wire; None accepts all of them.
+    can have on the wire; None accepts all of them. Only a bitfield with nothing
+    but reserved bits can have None as name: it has no member in the C struct.
     """
 
-    name: str
+    name: str | None
     type: "BaseType | EnumType | ArrayType | VarArrayType | BitfieldType | StructType"
     endian: Literal["little", "big"] | None = None
     const: int | None = None
 
     def __post_init__(self) -> None:
-        _check_c_name(self.name, "field name")
+        if self.name is not None:
+            _check_c_name(self.name, "field name")
+        elif not isinstance(self.type, BitfieldType) or not self.type.is_reserved:
+            raise ValueError("only a field with nothing but reserved bits can have no name")
         if not isinstance(
             self.type, (BaseType, EnumType, ArrayType, VarArrayType, BitfieldType, StructType)
         ):
@@ -435,6 +439,8 @@ class StructType:
         for field in self.fields:
             if not isinstance(field, Field):
                 raise ValueError(f"struct {self.name!r}: {field!r} is not a Field")
+            if field.name is None:
+                continue
             if field.name in previous:
                 raise ValueError(
                     f"struct {self.name!r} has more than one field named {field.name!r}"
