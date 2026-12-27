@@ -361,6 +361,48 @@ class BitfieldType(_FixedSize):
         return tuple(shifts)
 
 
+# Size of the result of each CRC. The parameters are in the C runtime.
+CRC_ALGORITHMS: Mapping[str, BaseType] = MappingProxyType(
+    {"smbus": u8, "modbus": u16, "ccitt_false": u16, "xmodem": u16, "crc32": u32}
+)
+
+
+@dataclass(frozen=True)
+class CrcType(_FixedSize):
+    """The CRC of the bytes before it, in the same struct.
+
+    ``start`` is the first field covered, None for the beginning of the struct.
+    The C struct has no member for it: pack computes the value, unpack checks it.
+    """
+
+    base: BaseType
+    algorithm: str
+    start: str | None = None
+
+    def __post_init__(self) -> None:
+        names = [name for name, base in CRC_ALGORITHMS.items() if base == self.base]
+        if not names:
+            raise ValueError(f"no CRC algorithm gives {self.base!r}")
+        if self.algorithm not in names:
+            raise ValueError(
+                f"CRC algorithm {self.algorithm!r} is not one of those of "
+                f"{self.base.name}: {', '.join(names)}"
+            )
+
+    @property
+    def size(self) -> int:
+        """Bytes on the wire."""
+        return self.base.size
+
+
+def _check_crc(crc: CrcType, previous: Sequence[str | None]) -> None:
+    """Check a CRC against the names of the fields before it."""
+    if not previous:
+        raise ValueError("a CRC needs at least one field before it")
+    if crc.start is not None and crc.start not in previous:
+        raise ValueError(f"CRC start {crc.start!r} is not an earlier field")
+
+
 def _check_const(type_: object, const: object) -> None:
     """Check the fixed value of a field."""
     if not isinstance(type_, BaseType) or type_.kind not in (Kind.UNSIGNED, Kind.SIGNED):
@@ -382,7 +424,7 @@ class Field:
     """
 
     name: str | None
-    type: "BaseType | EnumType | ArrayType | VarArrayType | BitfieldType | StructType"
+    type: "BaseType | EnumType | ArrayType | VarArrayType | BitfieldType | CrcType | StructType"
     endian: Literal["little", "big"] | None = None
     const: int | None = None
 
@@ -392,7 +434,8 @@ class Field:
         elif not isinstance(self.type, BitfieldType) or not self.type.is_reserved:
             raise ValueError("only a field with nothing but reserved bits can have no name")
         if not isinstance(
-            self.type, (BaseType, EnumType, ArrayType, VarArrayType, BitfieldType, StructType)
+            self.type,
+            (BaseType, EnumType, ArrayType, VarArrayType, BitfieldType, CrcType, StructType),
         ):
             raise ValueError(f"field {self.name!r}: {self.type!r} is not a type")
         if self.const is not None:
@@ -436,9 +479,16 @@ class StructType:
             raise ValueError(f"struct {self.name!r} has no fields")
 
         previous: dict[str, Field] = {}
-        for field in self.fields:
+        for i, field in enumerate(self.fields):
             if not isinstance(field, Field):
                 raise ValueError(f"struct {self.name!r}: {field!r} is not a Field")
+            if isinstance(field.type, CrcType):
+                try:
+                    _check_crc(field.type, [other.name for other in self.fields[:i]])
+                except ValueError as error:
+                    raise ValueError(
+                        f"struct {self.name!r}, field {field.name!r}: {error}"
+                    ) from None
             if field.name is None:
                 continue
             if field.name in previous:

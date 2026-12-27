@@ -6,6 +6,7 @@ from pycframe.types import (
     ArrayType,
     BaseType,
     BitfieldType,
+    CrcType,
     EnumType,
     Field,
     Kind,
@@ -165,7 +166,9 @@ def _signatures(protocol: str, message: StructType) -> tuple[str, str]:
 def _typedef(protocol: str, struct: StructType, macros: dict[str, str]) -> str:
     members = [line for field in struct.fields for line in _member(protocol, struct, field, macros)]
     if not members:
-        raise ValueError(f"struct {struct.name!r} has only reserved bits: it would be empty in C")
+        raise ValueError(
+            f"struct {struct.name!r} has only reserved bits and CRCs: it would be empty in C"
+        )
     body = "\n".join(_INDENT + line for line in members)
     return f"typedef struct {{\n{body}\n}} {_type_name(protocol, struct)};"
 
@@ -179,6 +182,8 @@ def _member(
         return name
 
     type_ = field.type
+    if isinstance(type_, CrcType):
+        return  # computed and checked by the functions, not by the user
     if isinstance(type_, BitfieldType):
         groups = [group for group in type_.bits if group.name is not None]
         if groups:  # reserved bits have no member
