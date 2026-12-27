@@ -187,6 +187,7 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 | Conditional fields / discriminated unions | After v1. |
 | Framing and byte stuffing (SLIP, COBS, DLE) | After v1. |
 | Fields named like a `stdint.h` macro | They are not detected by `generate_header`, and the header does not compile. |
+| Protocol names that begin with `pcf_` | Only the name `pcf` is refused (D-071). With pack/unpack, a name such as `pcf_err` can give a constant of the runtime, such as `PCF_ERR_BAD_CONST`: the code compiles and returns a wrong status. |
 
 ## 7. Open
 
