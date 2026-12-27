@@ -14,6 +14,7 @@ from pycframe.types import (
     CrcType,
     EnumType,
     Field,
+    Scale,
     StructType,
     VarArrayType,
     _check_c_name,
@@ -24,6 +25,7 @@ from pycframe.types import (
 )
 
 Endian = Literal["little", "big"]
+PhysType = Literal["float", "double"]
 
 # Types of the length of an array, from the smallest.
 _LENGTH_TYPES = (types.u8, types.u16, types.u32)
@@ -70,13 +72,27 @@ def _value(
     type_: BaseType | EnumType | StructType,
     endian: Endian | None = None,
     const: int | None = None,
+    factor: float | None = None,
+    offset: float | None = None,
+    phys_type: PhysType | None = None,
 ) -> list[Field]:
     _check_name(name, "field name")
     if endian is not None:
         _check_endian(endian)
     if const is not None:
         _check_const(type_, const)
-    return [Field(name, type_, endian, const)]
+    scale = _scale(factor, offset, phys_type)
+    return [Field(name, type_, endian, const, scale=scale)]
+
+
+def _scale(factor: float | None, offset: float | None, phys_type: PhysType | None) -> Scale | None:
+    if factor is None and offset is None:
+        if phys_type is not None:
+            raise ValueError("phys_type needs a factor or an offset")
+        return None
+    if phys_type is None:
+        raise ValueError("a factor or an offset needs phys_type, 'float' or 'double'")
+    return Scale(phys_type, 1.0 if factor is None else factor, 0.0 if offset is None else offset)
 
 
 def _array(
@@ -85,11 +101,15 @@ def _array(
     length: int,
     var_length: bool,
     endian: Endian | None = None,
+    factor: float | None = None,
+    offset: float | None = None,
+    phys_type: PhysType | None = None,
 ) -> list[Field]:
     _check_name(name, "field name")
     if endian is not None:
         _check_endian(endian)
-    fixed = Field(name, ArrayType(element, length), endian)
+    scale = _scale(factor, offset, phys_type)
+    fixed = Field(name, ArrayType(element, length), endian, scale=scale)
     if not isinstance(var_length, bool):
         raise ValueError(f"var_length must be True or False, not {var_length!r}")
     if not var_length:
@@ -100,7 +120,8 @@ def _array(
     # The length has the byte order of its array, if it takes more than one byte.
     length_endian = endian if length_type.size > 1 else None
     counter = Field(f"{name}_length", length_type, length_endian)
-    return [counter, Field(name, VarArrayType(element, counter.name, length), endian)]
+    array = VarArrayType(element, counter.name, length)
+    return [counter, Field(name, array, endian, scale=scale)]
 
 
 def _enum_value(name: str, enum: Enum, base: BaseType, endian: Endian | None = None) -> list[Field]:
@@ -214,6 +235,10 @@ class Packet:
     The ``id_`` methods add a constant that is different in every message, so that the
     received ones can be recognized. A packet with an ID can only be a message.
 
+    An integer, or an array of them, can have a scale: ``factor``, ``offset`` or both,
+    with ``phys_type``, the C type of the physical value ``raw * factor + offset``. The
+    struct still holds the raw value: two C functions convert it.
+
     A packet is complete when it is used, in a protocol or as a field of another
     packet: later fields are an error.
     """
@@ -224,37 +249,107 @@ class Packet:
         self._fields: list[Field | Bitfield] = []
         self._complete = False
 
-    def u8(self, name: str, *, const: int | None = None) -> None:
+    def u8(
+        self,
+        name: str,
+        *,
+        const: int | None = None,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
+    ) -> None:
         """Add an unsigned integer of 8 bits."""
-        self._add(_value, name, types.u8, None, const)
+        self._add(_value, name, types.u8, None, const, factor, offset, phys_type)
 
-    def u16(self, name: str, *, const: int | None = None, endian: Endian | None = None) -> None:
+    def u16(
+        self,
+        name: str,
+        *,
+        const: int | None = None,
+        endian: Endian | None = None,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
+    ) -> None:
         """Add an unsigned integer of 16 bits."""
-        self._add(_value, name, types.u16, endian, const)
+        self._add(_value, name, types.u16, endian, const, factor, offset, phys_type)
 
-    def u32(self, name: str, *, const: int | None = None, endian: Endian | None = None) -> None:
+    def u32(
+        self,
+        name: str,
+        *,
+        const: int | None = None,
+        endian: Endian | None = None,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
+    ) -> None:
         """Add an unsigned integer of 32 bits."""
-        self._add(_value, name, types.u32, endian, const)
+        self._add(_value, name, types.u32, endian, const, factor, offset, phys_type)
 
-    def u64(self, name: str, *, const: int | None = None, endian: Endian | None = None) -> None:
+    def u64(
+        self,
+        name: str,
+        *,
+        const: int | None = None,
+        endian: Endian | None = None,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
+    ) -> None:
         """Add an unsigned integer of 64 bits."""
-        self._add(_value, name, types.u64, endian, const)
+        self._add(_value, name, types.u64, endian, const, factor, offset, phys_type)
 
-    def i8(self, name: str, *, const: int | None = None) -> None:
+    def i8(
+        self,
+        name: str,
+        *,
+        const: int | None = None,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
+    ) -> None:
         """Add a signed integer of 8 bits."""
-        self._add(_value, name, types.i8, None, const)
+        self._add(_value, name, types.i8, None, const, factor, offset, phys_type)
 
-    def i16(self, name: str, *, const: int | None = None, endian: Endian | None = None) -> None:
+    def i16(
+        self,
+        name: str,
+        *,
+        const: int | None = None,
+        endian: Endian | None = None,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
+    ) -> None:
         """Add a signed integer of 16 bits."""
-        self._add(_value, name, types.i16, endian, const)
+        self._add(_value, name, types.i16, endian, const, factor, offset, phys_type)
 
-    def i32(self, name: str, *, const: int | None = None, endian: Endian | None = None) -> None:
+    def i32(
+        self,
+        name: str,
+        *,
+        const: int | None = None,
+        endian: Endian | None = None,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
+    ) -> None:
         """Add a signed integer of 32 bits."""
-        self._add(_value, name, types.i32, endian, const)
+        self._add(_value, name, types.i32, endian, const, factor, offset, phys_type)
 
-    def i64(self, name: str, *, const: int | None = None, endian: Endian | None = None) -> None:
+    def i64(
+        self,
+        name: str,
+        *,
+        const: int | None = None,
+        endian: Endian | None = None,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
+    ) -> None:
         """Add a signed integer of 64 bits."""
-        self._add(_value, name, types.i64, endian, const)
+        self._add(_value, name, types.i64, endian, const, factor, offset, phys_type)
 
     def f32(self, name: str, *, endian: Endian | None = None) -> None:
         """Add a floating point number of 32 bits."""
@@ -268,49 +363,115 @@ class Packet:
         """Add a boolean, one byte on the wire."""
         self._add(_value, name, types.bool8)
 
-    def array_u8(self, name: str, length: int, *, var_length: bool = False) -> None:
+    def array_u8(
+        self,
+        name: str,
+        length: int,
+        *,
+        var_length: bool = False,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
+    ) -> None:
         """Add an array of unsigned integers of 8 bits."""
-        self._add(_array, name, types.u8, length, var_length)
+        self._add(_array, name, types.u8, length, var_length, None, factor, offset, phys_type)
 
     def array_u16(
-        self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None
+        self,
+        name: str,
+        length: int,
+        *,
+        var_length: bool = False,
+        endian: Endian | None = None,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
     ) -> None:
         """Add an array of unsigned integers of 16 bits."""
-        self._add(_array, name, types.u16, length, var_length, endian)
+        self._add(_array, name, types.u16, length, var_length, endian, factor, offset, phys_type)
 
     def array_u32(
-        self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None
+        self,
+        name: str,
+        length: int,
+        *,
+        var_length: bool = False,
+        endian: Endian | None = None,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
     ) -> None:
         """Add an array of unsigned integers of 32 bits."""
-        self._add(_array, name, types.u32, length, var_length, endian)
+        self._add(_array, name, types.u32, length, var_length, endian, factor, offset, phys_type)
 
     def array_u64(
-        self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None
+        self,
+        name: str,
+        length: int,
+        *,
+        var_length: bool = False,
+        endian: Endian | None = None,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
     ) -> None:
         """Add an array of unsigned integers of 64 bits."""
-        self._add(_array, name, types.u64, length, var_length, endian)
+        self._add(_array, name, types.u64, length, var_length, endian, factor, offset, phys_type)
 
-    def array_i8(self, name: str, length: int, *, var_length: bool = False) -> None:
+    def array_i8(
+        self,
+        name: str,
+        length: int,
+        *,
+        var_length: bool = False,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
+    ) -> None:
         """Add an array of signed integers of 8 bits."""
-        self._add(_array, name, types.i8, length, var_length)
+        self._add(_array, name, types.i8, length, var_length, None, factor, offset, phys_type)
 
     def array_i16(
-        self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None
+        self,
+        name: str,
+        length: int,
+        *,
+        var_length: bool = False,
+        endian: Endian | None = None,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
     ) -> None:
         """Add an array of signed integers of 16 bits."""
-        self._add(_array, name, types.i16, length, var_length, endian)
+        self._add(_array, name, types.i16, length, var_length, endian, factor, offset, phys_type)
 
     def array_i32(
-        self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None
+        self,
+        name: str,
+        length: int,
+        *,
+        var_length: bool = False,
+        endian: Endian | None = None,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
     ) -> None:
         """Add an array of signed integers of 32 bits."""
-        self._add(_array, name, types.i32, length, var_length, endian)
+        self._add(_array, name, types.i32, length, var_length, endian, factor, offset, phys_type)
 
     def array_i64(
-        self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None
+        self,
+        name: str,
+        length: int,
+        *,
+        var_length: bool = False,
+        endian: Endian | None = None,
+        factor: float | None = None,
+        offset: float | None = None,
+        phys_type: PhysType | None = None,
     ) -> None:
         """Add an array of signed integers of 64 bits."""
-        self._add(_array, name, types.i64, length, var_length, endian)
+        self._add(_array, name, types.i64, length, var_length, endian, factor, offset, phys_type)
 
     def array_f32(
         self, name: str, length: int, *, var_length: bool = False, endian: Endian | None = None

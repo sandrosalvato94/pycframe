@@ -18,6 +18,7 @@ typedef enum {
     PCF_ERR_BAD_ENUM,        /* value not allowed for an enum */
     PCF_ERR_UNKNOWN_ID,      /* dispatch: unknown message ID */
     PCF_ERR_BAD_BITS,        /* value too large for its group of bits */
+    PCF_ERR_OUT_OF_RANGE,    /* physical value too large or too small for its field */
     PCF_ERR_GENERIC          /* unclassified error */
 } pcf_status_t;
 

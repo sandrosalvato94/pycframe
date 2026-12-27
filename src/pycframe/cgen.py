@@ -78,6 +78,8 @@ def generate_header(
             f"#define {min_size} ({message.min_size}u)\n#define {max_size} ({message.max_size}u)"
         )
         blocks.append("\n".join(f"{line};" for line in _signatures(protocol, message)))
+    if messages:
+        blocks += _scaling_blocks(protocol, ordered)
     if any(message.id for message in messages):
         blocks += _common_message(protocol, ordered, messages, macros)
 
@@ -163,6 +165,40 @@ def _signatures(protocol: str, message: StructType) -> tuple[str, str]:
         f"{pack}const {c_type} *msg,\n{' ' * len(pack)}{pack_buffer}",
         f"{unpack}{c_type} *msg,\n{' ' * len(unpack)}{unpack_buffer}",
     )
+
+
+def _scaled_fields(structs: Sequence[StructType]) -> Iterator[tuple[StructType, Field]]:
+    """Return the fields with a scale, each with its struct."""
+    for struct in structs:
+        for field in struct.fields:
+            if field.scale is not None:
+                yield struct, field
+
+
+def _scaling_signatures(protocol: str, struct: StructType, field: Field) -> tuple[str, str]:
+    """Return the signatures of the functions that convert a raw value, and back."""
+    name = f"{protocol}_{struct.name}_{field.name}".lower()
+    type_ = field.type
+    if isinstance(type_, (ArrayType, VarArrayType)):
+        type_ = type_.element
+    phys = field.scale.phys_type
+    return (
+        f"{phys} {name}_to_phys({type_.c_type} raw)",
+        f"pcf_status_t {name}_from_phys({phys} phys, {type_.c_type} *raw)",
+    )
+
+
+def _scaling_blocks(protocol: str, structs: Sequence[StructType]) -> Iterator[str]:
+    """Return the declarations of the functions of the scaled fields."""
+    known: dict[str, str] = {}
+    for struct, field in _scaled_fields(structs):
+        # Two different pairs of names can give the same one once they are joined.
+        name = f"{protocol}_{struct.name}_{field.name}".lower()
+        where = f"{struct.name}.{field.name}"
+        other = known.setdefault(name, where)
+        if other != where:
+            raise ValueError(f"{other} and {where} give the same C function {name}_to_phys")
+        yield "\n".join(f"{line};" for line in _scaling_signatures(protocol, struct, field))
 
 
 def _common_signature(protocol: str) -> str:

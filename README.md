@@ -105,6 +105,43 @@ The header has a constant for it, here `MOTOR_HELLO_SYNC`, and the field is also
 member of the struct. The functions that [pack and unpack](#pack-and-unpack) the
 message refuse any other value.
 
+### Physical values
+
+An integer can be the raw value of a physical one, given by `raw * factor + offset`:
+
+```python
+from pycframe import Packet, Protocol
+
+status = Packet("status")
+status.u16("voltage", factor=0.01, phys_type="float")
+status.u8("temperature", offset=-40, phys_type="float")
+status.u32("energy", factor=0.001, phys_type="double")
+status.array_i16("currents", 3, factor=0.1, phys_type="float")
+
+Protocol("motor", [status]).generate(pack_unpack=True)
+```
+
+The message and its struct do not change: they hold the raw value. With `pack_unpack=True`
+there are also two functions for each of these fields; for an array they convert one
+element:
+
+```c
+motor_status_t status = { 0 };
+float volts;
+
+if (motor_status_voltage_from_phys(12.34f, &status.voltage) == PCF_OK) {
+    volts = motor_status_voltage_to_phys(status.voltage);
+}
+```
+
+The raw value is the nearest one: here 1234. A physical value that does not fit in the
+field gives `PCF_ERR_OUT_OF_RANGE`, and nothing is written.
+
+`phys_type` is the C type of the physical value, and must be given. A `float` is faster on
+many microcontrollers, but has only 24 bits of precision: it is enough for integers of 8
+and 16 bits, while with the ones of 32 bits it can lose some units when the raw value
+reaches a few million. There a `double` is needed.
+
 ### Message IDs
 
 The ID of a message is a constant added with `id_u8`, `id_u16` or `id_u32`. Its name is
