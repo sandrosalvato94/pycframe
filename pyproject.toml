@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pycframe"
-version = "0.1.0.dev0"
+version = "0.1.0rc1"
 description = "Generate C99 data types and pack/unpack functions from a Python description of serial protocol messages."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -33,3 +33,27 @@ line-length = 100
 
 [tool.ruff.lint]
 ignore = ["TRY004"] # an invalid description is always a ValueError (D-057)
+
+[tool.git-cliff.changelog]
+header = "# Changelog\n\n"
+body = """
+## {{ version | trim_start_matches(pat="v") }} - {{ timestamp | date(format="%Y-%m-%d") }}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group }}
+{% for commit in commits %}
+- {% if commit.breaking %}**Incompatible:** {% endif %}{{ commit.message | upper_first }}\
+{% endfor %}
+{% endfor %}
+"""
+trim = true
+
+[tool.git-cliff.git]
+conventional_commits = true
+filter_unconventional = true
+sort_commits = "oldest"
+commit_parsers = [
+    { message = "^feat", group = "Added" },
+    { message = "^fix", group = "Fixed" },
+    { field = "breaking", pattern = "true", group = "Changed" },
+    { message = ".*", skip = true },
+]
