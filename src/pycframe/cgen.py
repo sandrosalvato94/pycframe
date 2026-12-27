@@ -28,7 +28,8 @@ def generate_header(
 
     The header holds the constants of enums and fields, and one typedef for each
     struct, nested structs included. Without ``messages`` it has no pack/unpack functions and
-    needs no runtime; otherwise it also declares the functions of the messages.
+    needs no runtime; otherwise it also declares the functions of the messages, which can
+    be called from C++ too.
     """
     _check_c_name(protocol, "protocol name")
     ordered, enums = _collect(structs)
@@ -41,7 +42,9 @@ def generate_header(
             raise ValueError(f"protocol name {protocol!r} is reserved for the runtime")
         includes = (
             "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n"
-            '#include "pcf_runtime.h"'
+            '#include "pcf_runtime.h"\n\n'
+            # The functions are compiled as C: a C++ compiler must look for those names.
+            '#ifdef __cplusplus\nextern "C" {\n#endif'
         )
         macros.update(dict.fromkeys(("NULL", "offsetof"), "a macro of stddef.h"))
     for message in messages:
@@ -82,6 +85,8 @@ def generate_header(
         blocks += _scaling_blocks(protocol, ordered)
     if any(message.id for message in messages):
         blocks += _common_message(protocol, ordered, messages, macros)
+    if messages:
+        blocks.append("#ifdef __cplusplus\n}\n#endif")
 
     return "\n\n".join(
         [

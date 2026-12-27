@@ -383,6 +383,9 @@ The folder also contains `motor_proto.c`, to be compiled with the firmware, and
 It contains all the algorithms: the ones not needed can be left out by defining, for
 every file, macros such as `PCF_NO_CRC32` or `PCF_NO_CRC8_XOR`.
 
+The headers can be included from C++ too: the functions are declared inside
+`extern "C"`. The `.c` files are compiled as C.
+
 ### Generated files
 
 `generate()` writes in the folder `output`, inside the current one, and creates it

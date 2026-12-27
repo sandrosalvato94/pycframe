@@ -9,6 +9,10 @@
 
 #include "pcf_runtime.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define LINK_HEADER_SYNC ((uint8_t)170u)
 
 #define LINK_STATUS_SYNC ((uint8_t)170u)
@@ -55,5 +59,9 @@ pcf_status_t link_status_pack(const link_status_t *msg,
                               uint8_t *buf, size_t buf_len, size_t *out_len);
 pcf_status_t link_status_unpack(link_status_t *msg,
                                 const uint8_t *buf, size_t buf_len, size_t *consumed);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* LINK_PROTO_H */

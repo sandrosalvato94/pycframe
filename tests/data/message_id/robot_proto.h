@@ -9,6 +9,10 @@
 
 #include "pcf_runtime.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define ROBOT_STATUS_SYNC ((uint8_t)170u)
 #define ROBOT_STATUS_OPCODE ((uint8_t)33u)
 
@@ -95,5 +99,9 @@ typedef struct {
 
 pcf_status_t robot_unpack(robot_message_t *msg,
                           const uint8_t *buf, size_t buf_len, size_t *consumed);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* ROBOT_PROTO_H */

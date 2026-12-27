@@ -7,6 +7,10 @@
 #include <stdint.h>
 #include <string.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef enum {
     PCF_OK = 0,
     PCF_ERR_NULL_PTR,        /* NULL pointer passed to the API */
@@ -161,5 +165,9 @@ static inline double pcf_u64_to_f64(uint64_t bits)
     (void)memcpy(&value, &bits, sizeof value);
     return value;
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* PCF_RUNTIME_H */

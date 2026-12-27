@@ -9,6 +9,10 @@
 
 #include "pcf_runtime.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define MOTOR_DIRECTION_FORWARD ((uint8_t)0u)
 #define MOTOR_DIRECTION_REVERSE ((uint8_t)1u)
 
@@ -154,5 +158,9 @@ pcf_status_t motor_hello_pack(const motor_hello_t *msg,
                               uint8_t *buf, size_t buf_len, size_t *out_len);
 pcf_status_t motor_hello_unpack(motor_hello_t *msg,
                                 const uint8_t *buf, size_t buf_len, size_t *consumed);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* MOTOR_PROTO_H */

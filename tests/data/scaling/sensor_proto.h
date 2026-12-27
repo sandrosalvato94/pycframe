@@ -9,6 +9,10 @@
 
 #include "pcf_runtime.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct {
     uint8_t channel;
     int16_t value;
@@ -51,5 +55,9 @@ pcf_status_t sensor_status_currents_from_phys(float phys, int32_t *raw);
 
 double sensor_status_levels_to_phys(uint16_t raw);
 pcf_status_t sensor_status_levels_from_phys(double phys, uint16_t *raw);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* SENSOR_PROTO_H */

@@ -111,6 +111,7 @@ YAML (future) ──┘
 | D-093 | 2026-12-27 | With at least one ID, pack/unpack also generates `<protocol>_message_t`, with the ID and a **`union` of the messages** named `data`, and `<protocol>_unpack()`, which reads the ID and calls the unpack function of that message. An unknown ID gives `PCF_ERR_UNKNOWN_ID`. The `union` is an exception to the advice of MISRA C:2012 (D-034). This replaces the `telemetry_dispatch()` of D-037. |
 | D-094 | 2026-12-27 | In `<protocol>_message_t` the ID has the **name chosen by the user** (`message.opcode`), which therefore cannot be `data`. No packet can be named `message` when there are IDs. This extends D-093. |
 | D-098 | 2026-12-27 | `_to_phys()` returns the physical value. `_from_phys()` returns a status and writes the **nearest raw value** through a pointer; a value that does not fit in the field, or NaN, gives the new status code **`PCF_ERR_OUT_OF_RANGE`** and nothing is written. The code comes before `PCF_ERR_GENERIC`. Both are generated only with pack/unpack. This extends D-024 and D-032. |
+| D-101 | 2026-12-27 | With pack/unpack, the generated header and `pcf_runtime.h` declare their functions inside **`extern "C"`**, under `#ifdef __cplusplus`, so that a C++ program can call them. The `.c` files are still compiled as C99. The header without pack/unpack has only types and constants, and does not change. This extends D-047 and D-068. |
 
 ### API shape (D-031)
 
