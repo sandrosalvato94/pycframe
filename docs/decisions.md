@@ -21,6 +21,7 @@ assigned in blocks by topic and are kept as they are (see `D-050`).
 | D-049 | 2026-12-25 | The working rules are in `docs/workflow.md` and apply from this date. The history already published is not rewritten. |
 | D-050 | 2026-12-25 | Existing IDs are kept, so that references to them stay valid. Numbering is single and chronological from `D-049` on. |
 | D-051 | 2026-12-25 | Line endings are **LF everywhere**, enforced by `.gitattributes` (`* text=auto eol=lf`). |
+| D-099 | 2026-12-27 | A version can be tried before its release as a **candidate**: the branch `release/X.Y.Z` is pushed and stays open, with the version `X.Y.ZrcN`. There is no tag and `main` does not change; users install it from the branch. Corrections are made there and merged into `develop`. |
 
 ## 2. Message description
 
@@ -110,6 +111,7 @@ YAML (future) ──┘
 | D-093 | 2026-12-27 | With at least one ID, pack/unpack also generates `<protocol>_message_t`, with the ID and a **`union` of the messages** named `data`, and `<protocol>_unpack()`, which reads the ID and calls the unpack function of that message. An unknown ID gives `PCF_ERR_UNKNOWN_ID`. The `union` is an exception to the advice of MISRA C:2012 (D-034). This replaces the `telemetry_dispatch()` of D-037. |
 | D-094 | 2026-12-27 | In `<protocol>_message_t` the ID has the **name chosen by the user** (`message.opcode`), which therefore cannot be `data`. No packet can be named `message` when there are IDs. This extends D-093. |
 | D-098 | 2026-12-27 | `_to_phys()` returns the physical value. `_from_phys()` returns a status and writes the **nearest raw value** through a pointer; a value that does not fit in the field, or NaN, gives the new status code **`PCF_ERR_OUT_OF_RANGE`** and nothing is written. The code comes before `PCF_ERR_GENERIC`. Both are generated only with pack/unpack. This extends D-024 and D-032. |
+| D-101 | 2026-12-27 | With pack/unpack, the generated header and `pcf_runtime.h` declare their functions inside **`extern "C"`**, under `#ifdef __cplusplus`, so that a C++ program can call them. The `.c` files are still compiled as C99. The header without pack/unpack has only types and constants, and does not change. This extends D-047 and D-068. |
 
 ### API shape (D-031)
 
@@ -175,6 +177,7 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 | D-057 | 2026-12-25 | An invalid description always raises `ValueError`, even when a value has the wrong type, so that users handle one exception only. The Ruff rule `TRY004`, which asks for `TypeError`, is excluded. This extends D-053. |
 | D-081 | 2026-12-26 | On the Windows development machine every check (Ruff, installation, tests) runs **inside WSL, with Python 3.13 for Linux**: `wsl -e bash scripts/check.sh` runs `scripts/check.py` on a copy of the project in the Linux file system. Python for Windows, started from a tool that runs its commands in a sandbox, can crash Windows 10 (0x50 in `bindflt.sys`); newly created executables and the antivirus were not the cause. Windows is still covered by CI. This replaces the part of D-053 that runs Ruff only in CI, and extends D-055 and D-067. |
 | D-058 | 2026-12-25 | The package description in `pyproject.toml` states only what PyCFrame does today: the C99 data types. It will be updated when pack/unpack is generated. |
+| D-100 | 2026-12-27 | Continuous integration also runs at every push to the **`release/*`** branches, so that a candidate is tried on every system with its own version. This extends D-056. |
 
 ## 6. Deferred
 
@@ -184,6 +187,7 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 | Conditional fields / discriminated unions | After v1. |
 | Framing and byte stuffing (SLIP, COBS, DLE) | After v1. |
 | Fields named like a `stdint.h` macro | They are not detected by `generate_header`, and the header does not compile. |
+| Protocol names that begin with `pcf_` | Only the name `pcf` is refused (D-071). With pack/unpack, a name such as `pcf_err` can give a constant of the runtime, such as `PCF_ERR_BAD_CONST`: the code compiles and returns a wrong status. |
 
 ## 7. Open
 

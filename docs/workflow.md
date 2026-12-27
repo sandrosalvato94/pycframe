@@ -85,6 +85,11 @@ Documentation, code comments and commit messages are written in English.
 - A release is an annotated tag `vX.Y.Z` on `main`, on the merge commit of the
   `release/*` branch, which is then merged into `develop` too. Both merges use
   `--no-ff`. `main` always contains the latest release.
+- A version can be tried before its release as a **candidate**: the `release/*`
+  branch is pushed and stays open, with the version `X.Y.ZrcN` (`0.1.0rc1`). There
+  is no tag, and `main` does not change. Corrections are made on that branch and
+  merged into `develop`; each new candidate increases `N`. The release removes
+  the `rcN` suffix.
 - Distribution is on GitHub only: the tag, and a GitHub release whose text is the
   changelog section. The `release/*` branch also updates the version in the
   installation command of `README.md`.
@@ -103,7 +108,8 @@ Documentation, code comments and commit messages are written in English.
   Existing sections stay as they are, manual corrections included.
 - At the first release the file does not exist: `-o` is used instead of
   `--prepend`, and only what the project does is listed, without changes to
-  parts that were never released.
+  parts that were never released. The section of a candidate is replaced by the one
+  of the release.
 - git-cliff runs in WSL, on a clone inside the Linux file system, installed from
   its Linux package on PyPI. It is not a development dependency.
 
@@ -148,8 +154,8 @@ Documentation, code comments and commit messages are written in English.
 
 ## 9. Continuous integration
 
-- GitHub Actions runs `scripts/check.py` at every push to `develop` and `main`,
-  on Linux (Ubuntu) and Windows, with Python 3.11 and 3.13
+- GitHub Actions runs `scripts/check.py` at every push to `develop`, `main` and
+  `release/*`, on Linux (Ubuntu) and Windows, with Python 3.11 and 3.13
   (`.github/workflows/ci.yml`).
 - Official GitHub actions are referenced by major tag.
 - The result is checked after every push. A failure is fixed in a new
