@@ -21,9 +21,13 @@ typedef enum {
     PCF_ERR_GENERIC          /* unclassified error */
 } pcf_status_t;
 
-/* CRCs, in pcf_runtime.c. Each one can be left out: see there. */
+/* CRCs and checksums, in pcf_runtime.c. Each one can be left out: see there. */
 
 uint8_t pcf_crc8_smbus(const uint8_t *data, size_t length);
+uint8_t pcf_crc8_xor(const uint8_t *data, size_t length);
+uint8_t pcf_crc8_sum(const uint8_t *data, size_t length);
+uint8_t pcf_crc8_sum_ones(const uint8_t *data, size_t length);
+uint8_t pcf_crc8_sum_twos(const uint8_t *data, size_t length);
 uint16_t pcf_crc16_modbus(const uint8_t *data, size_t length);
 uint16_t pcf_crc16_ccitt_false(const uint8_t *data, size_t length);
 uint16_t pcf_crc16_xmodem(const uint8_t *data, size_t length);

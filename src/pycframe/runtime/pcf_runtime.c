@@ -3,8 +3,9 @@
 #include "pcf_runtime.h"
 
 /*
- * Every CRC takes four bits at a time, with a table of 16 values. A function that is
- * not needed is left out by defining the macro checked before it, for all the files.
+ * CRCs and simple checksums. Every CRC takes four bits at a time, with a table of 16
+ * values. A function that is not needed is left out by defining the macro checked before
+ * it, for all the files.
  */
 
 #ifndef PCF_NO_CRC8_SMBUS
@@ -25,6 +26,64 @@ uint8_t pcf_crc8_smbus(const uint8_t *data, size_t length)
     }
 
     return (uint8_t)crc;
+}
+
+#endif
+
+#ifndef PCF_NO_CRC8_XOR
+
+uint8_t pcf_crc8_xor(const uint8_t *data, size_t length)
+{
+    uint32_t result = 0u;
+
+    for (size_t i = 0u; i < length; i++) {
+        result ^= data[i];
+    }
+
+    return (uint8_t)result;
+}
+
+#endif
+
+#if !defined(PCF_NO_CRC8_SUM) || !defined(PCF_NO_CRC8_SUM_ONES) || !defined(PCF_NO_CRC8_SUM_TWOS)
+
+/* The next checksums are this sum, changed at the end. */
+static uint32_t sum_bytes(const uint8_t *data, size_t length)
+{
+    uint32_t sum = 0u;
+
+    for (size_t i = 0u; i < length; i++) {
+        sum += data[i];
+    }
+
+    return sum;
+}
+
+#endif
+
+#ifndef PCF_NO_CRC8_SUM
+
+uint8_t pcf_crc8_sum(const uint8_t *data, size_t length)
+{
+    return (uint8_t)(sum_bytes(data, length) & 0xFFu);
+}
+
+#endif
+
+#ifndef PCF_NO_CRC8_SUM_ONES
+
+uint8_t pcf_crc8_sum_ones(const uint8_t *data, size_t length)
+{
+    return (uint8_t)(~sum_bytes(data, length) & 0xFFu);
+}
+
+#endif
+
+#ifndef PCF_NO_CRC8_SUM_TWOS
+
+uint8_t pcf_crc8_sum_twos(const uint8_t *data, size_t length)
+{
+    return (uint8_t)((0u - sum_bytes(data, length)) & 0xFFu);
 }
 
 #endif

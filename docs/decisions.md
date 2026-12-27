@@ -50,6 +50,7 @@ assigned in blocks by topic and are kept as they are (see `D-050`).
 | D-084 | 2026-12-27 | A CRC covers **all the bytes before it**, or those from the field given with `start`: `crc_u16("crc", "modbus", start="mode")`. A CRC placed before its data is not supported. This extends D-083. |
 | D-085 | 2026-12-27 | A CRC has **no member in the C struct**: pack computes it, unpack checks it and gives `PCF_ERR_BAD_CRC`. This is the default: an option that adds the member will come only if a protocol needs it. This extends D-083. |
 | D-089 | 2026-12-27 | A **nested packet can have its own CRC**, also in an array. It covers the bytes from the beginning of that nested packet, or from its `start`. This extends D-065 and D-084. |
+| D-090 | 2026-12-27 | Simple checksums are added with the **same methods as the CRCs**: `crc_u8("check", "xor")`. They have the same `start`, the same error and no member in the C struct. This extends D-083. |
 
 ```
 Python packets ─┐
@@ -67,6 +68,7 @@ YAML (future) ──┘
 | D-023 | 2026-12-12 | **Message level**: CRC / checksum; dispatch by message ID; physical scaling (`raw × factor + offset`) |
 | D-024 | 2026-12-12 | **Scaling**: The C struct holds the **raw** integer value. The generator emits `_to_phys()` / `_from_phys()` conversion functions, so no FPU is needed for pack/unpack. |
 | D-086 | 2026-12-27 | **CRC algorithms** of v1: `smbus` (8 bits), `modbus`, `ccitt_false` and `xmodem` (16 bits), `crc32` (32 bits). Each one is tested with its published check value. This extends D-023. |
+| D-091 | 2026-12-27 | **Simple checksums** of v1, all of 8 bits: `xor`, `sum`, `sum_ones` (ones' complement) and `sum_twos` (two's complement). In C they follow the names of the CRCs, such as `pcf_crc8_xor()` and `PCF_NO_CRC8_XOR`. This extends D-023 and D-087. |
 
 ## 4. Generated C code
 
@@ -177,4 +179,4 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 
 ## 7. Open
 
-- Simple checksums, such as sum and XOR, which are part of v1 (D-023).
+None.

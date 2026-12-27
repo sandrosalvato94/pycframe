@@ -206,7 +206,7 @@ class Packet:
 
     The ``crc_`` methods add the CRC of all the bytes before it in this packet, or of
     those from the field ``start``. It has no member in the C struct either: pack
-    computes it and unpack checks it.
+    computes it and unpack checks it. Simple checksums are added in the same way.
 
     A packet is complete when it is used, in a protocol or as a field of another
     packet: later fields are an error.
@@ -477,7 +477,11 @@ class Packet:
         self._add_reserved(types.u64, value, endian)
 
     def crc_u8(self, name: str, algorithm: str, *, start: str | None = None) -> None:
-        """Add a CRC of 8 bits: ``"smbus"``."""
+        """Add a CRC of 8 bits, ``"smbus"``, or a simple checksum.
+
+        The checksums are ``"xor"``, ``"sum"``, ``"sum_ones"`` (the sum with every bit
+        inverted) and ``"sum_twos"`` (the sum with the sign changed).
+        """
         self._add(_crc, name, self, types.u8, algorithm, start)
 
     def crc_u16(
