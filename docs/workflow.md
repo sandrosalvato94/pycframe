@@ -148,8 +148,8 @@ Documentation, code comments and commit messages are written in English.
 
 ## 9. Continuous integration
 
-- GitHub Actions runs `scripts/check.py` at every push to `develop` and `main`,
-  on Linux (Ubuntu) and Windows, with Python 3.11 and 3.13
+- GitHub Actions runs `scripts/check.py` at every push to `develop`, `main` and
+  `release/*`, on Linux (Ubuntu) and Windows, with Python 3.11 and 3.13
   (`.github/workflows/ci.yml`).
 - Official GitHub actions are referenced by major tag.
 - The result is checked after every push. A failure is fixed in a new
