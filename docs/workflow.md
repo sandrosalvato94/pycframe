@@ -88,8 +88,9 @@ Documentation, code comments and commit messages are written in English.
 - A version can be tried before its release as a **candidate**: the `release/*`
   branch is pushed and stays open, with the version `X.Y.ZrcN` (`0.1.0rc1`). There
   is no tag, and `main` does not change. Corrections are made on that branch and
-  merged into `develop`; each new candidate increases `N`. The release removes
-  the `rcN` suffix.
+  merged into `develop`, which then keeps the version of the candidate instead of
+  `.dev0`, until the release; each new candidate increases `N`. The release
+  removes the `rcN` suffix.
 - Distribution is on GitHub only: the tag, and a GitHub release whose text is the
   changelog section. The `release/*` branch also updates the version in the
   installation command of `README.md`.

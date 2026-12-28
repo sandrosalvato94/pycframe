@@ -22,6 +22,7 @@ assigned in blocks by topic and are kept as they are (see `D-050`).
 | D-050 | 2026-12-25 | Existing IDs are kept, so that references to them stay valid. Numbering is single and chronological from `D-049` on. |
 | D-051 | 2026-12-25 | Line endings are **LF everywhere**, enforced by `.gitattributes` (`* text=auto eol=lf`). |
 | D-099 | 2026-12-27 | A version can be tried before its release as a **candidate**: the branch `release/X.Y.Z` is pushed and stays open, with the version `X.Y.ZrcN`. There is no tag and `main` does not change; users install it from the branch. Corrections are made there and merged into `develop`. |
+| D-102 | 2026-12-28 | When the corrections of a candidate are merged into `develop`, `develop` **keeps the version of the candidate** (`X.Y.ZrcN`) instead of `X.Y.Z.dev0`, until the release: the two branches stay equal and the next merges have no conflicts. After the release `develop` moves to the following version with `.dev0`, as before. This extends D-099. |
 
 ## 2. Message description
 
@@ -144,20 +145,29 @@ typedef enum {
 } pcf_status_t;
 ```
 
+No generated function returns `PCF_ERR_BAD_LEN` or `PCF_ERR_GENERIC` yet. The first
+one is for the arrays with a length in bytes, which pack/unpack does not support (see
+the deferred topics); the second one has no use so far.
+
 ### Naming scheme (D-037)
 
 Pattern: `<protocol>_<message>_<action>`. Types and functions are lowercase,
 constants are uppercase. The protocol prefix is configurable (e.g. `tlm_`
-instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
+instead of `telemetry_`): this is not available yet, see the deferred topics.
+Runtime symbols use the `pcf_` / `PCF_` prefix.
+
+The examples follow the later decisions: the constant of an ID has the name of its
+field (D-092), `telemetry_unpack()` replaces `telemetry_dispatch()` (D-093), and the
+functions of the CRCs have the names of their algorithms (D-086, D-091).
 
 | Kind | Example |
 |------|---------|
 | Type | `telemetry_status_t` |
 | Functions | `telemetry_status_pack()`, `telemetry_status_unpack()` |
-| Scaling | `telemetry_status_voltage_to_phys()` |
-| Constants | `TELEMETRY_STATUS_MIN_SIZE`, `TELEMETRY_STATUS_MAX_SIZE`, `TELEMETRY_STATUS_ID` |
-| Dispatch | `telemetry_dispatch()` |
-| Runtime | `pcf_status_t`, `PCF_OK`, `pcf_crc16_ccitt()` |
+| Scaling | `telemetry_status_voltage_to_phys()`, `telemetry_status_voltage_from_phys()` |
+| Constants | `TELEMETRY_STATUS_MIN_SIZE`, `TELEMETRY_STATUS_MAX_SIZE`, `TELEMETRY_STATUS_OPCODE` |
+| Any message | `telemetry_message_t`, `telemetry_unpack()` |
+| Runtime | `pcf_status_t`, `PCF_OK`, `pcf_crc16_ccitt_false()` |
 
 ## 5. Python project
 
@@ -188,6 +198,8 @@ instead of `telemetry_`). Runtime symbols use the `pcf_` / `PCF_` prefix.
 | Framing and byte stuffing (SLIP, COBS, DLE) | After v1. |
 | Fields named like a `stdint.h` macro | They are not detected by `generate_header`, and the header does not compile. |
 | Protocol names that begin with `pcf_` | Only the name `pcf` is refused (D-071). With pack/unpack, a name such as `pcf_err` can give a constant of the runtime, such as `PCF_ERR_BAD_CONST`: the code compiles and returns a wrong status. |
+| Configurable protocol prefix | Decided in D-037 (`tlm_` instead of `telemetry_`), not available yet: the prefix is always the name of the protocol. |
+| Array lengths in bytes | In the internal model (D-015), but `Packet` has no method for them and pack/unpack refuses them. `PCF_ERR_BAD_LEN` is kept for them. |
 
 ## 7. Open
 
