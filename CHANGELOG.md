@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.0rc2 - 2026-12-27
+## 0.1.0 - 2026-12-30
 
-Second release candidate.
+First release.
 
 ### Added
 

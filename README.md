@@ -5,9 +5,8 @@ protocol. You describe enums, structs, arrays and bitfields once, in Python, and
 get a C99 header with the matching types and constants and, on request, the
 functions that pack the messages into bytes and unpack them.
 
-> **Status:** release candidate of version 0.1.0, to be tried before the first
-> release. The API may still change. The changes are listed in
-> [CHANGELOG.md](CHANGELOG.md).
+> **Status:** version 0.1.0, the first release. The API may still change before
+> version 1.0. The changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Why use it
 
@@ -22,11 +21,11 @@ functions that pack the messages into bytes and unpack them.
 
 ## Quick start
 
-PyCFrame needs Python 3.11 or later and has no other dependencies. Install the
-release candidate from GitHub, in a virtual environment:
+PyCFrame needs Python 3.11 or later and has no other dependencies. Install it
+from GitHub, in a virtual environment:
 
 ```sh
-python -m pip install git+https://github.com/sandrosalvato94/pycframe.git@release/0.1.0
+python -m pip install git+https://github.com/sandrosalvato94/pycframe.git@v0.1.0
 ```
 
 Describe a packet one field at a time, then generate the header of the protocol:
