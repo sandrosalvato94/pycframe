@@ -23,6 +23,7 @@ assigned in blocks by topic and are kept as they are (see `D-050`).
 | D-051 | 2026-12-25 | Line endings are **LF everywhere**, enforced by `.gitattributes` (`* text=auto eol=lf`). |
 | D-099 | 2026-12-27 | A version can be tried before its release as a **candidate**: the branch `release/X.Y.Z` is pushed and stays open, with the version `X.Y.ZrcN`. There is no tag and `main` does not change; users install it from the branch. Corrections are made there and merged into `develop`. |
 | D-102 | 2026-12-28 | When the corrections of a candidate are merged into `develop`, `develop` **keeps the version of the candidate** (`X.Y.ZrcN`) instead of `X.Y.Z.dev0`, until the release: the two branches stay equal and the next merges have no conflicts. After the release `develop` moves to the following version with `.dev0`, as before. This extends D-099. |
+| D-103 | 2026-12-30 | The manual for the users is in **Markdown pages in `docs/`**, read on GitHub, without a tool that builds a site: `messages.md` (how to describe the messages), `generated-code.md` (the C code and its use) and `reference.md` (tables). `README.md` keeps the presentation, the quick start and the links to them. The examples of all these pages are run by the tests, and their links are checked. |
 
 ## 2. Message description
 

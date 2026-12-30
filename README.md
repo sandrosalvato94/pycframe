@@ -65,275 +65,10 @@ typedef struct {
 #endif /* MOTOR_PROTO_H */
 ```
 
-## Details
+## Pack and unpack
 
-### Packets
-
-The fields of a `Packet` are in the order of the calls. There is one method for
-each base type:
-
-| Method | Meaning | In the C struct |
-|--------|---------|-----------------|
-| `u8`..`u64`, `i8`..`i64` | Integers | `uint8_t`..`uint64_t`, `int8_t`..`int64_t` |
-| `f32`, `f64` | Floating point | `float`, `double` |
-| `bool8` | Boolean, one byte on the wire | `bool` |
-
-Each one has a version for arrays, such as `array_u8(name, length)`. An array has
-always `length` elements, unless `var_length=True` is given: `length` is then the
-maximum, and a field `<name>_length` with the number of valid elements is added
-right before the array.
-
-A packet is complete as soon as it is used, in a `Protocol` or inside another
-packet: fields cannot be added to it any more.
-
-### Constants
-
-An integer with `const` has always the same value, such as a synchronization byte:
-
-```python
-from pycframe import Packet, Protocol
-
-hello = Packet("hello")
-hello.u8("sync", const=0xAA)
-hello.u32("serial")
-
-Protocol("motor", [hello]).generate()
-```
-
-The header has a constant for it, here `MOTOR_HELLO_SYNC`, and the field is also a
-member of the struct. The functions that [pack and unpack](#pack-and-unpack) the
-message refuse any other value.
-
-### Physical values
-
-An integer can be the raw value of a physical one, given by `raw * factor + offset`:
-
-```python
-from pycframe import Packet, Protocol
-
-status = Packet("status")
-status.u16("voltage", factor=0.01, phys_type="float")
-status.u8("temperature", offset=-40, phys_type="float")
-status.u32("energy", factor=0.001, phys_type="double")
-status.array_i16("currents", 3, factor=0.1, phys_type="float")
-
-Protocol("motor", [status]).generate(pack_unpack=True)
-```
-
-The message and its struct do not change: they hold the raw value. With `pack_unpack=True`
-there are also two functions for each of these fields; for an array they convert one
-element:
-
-```c
-motor_status_t status = { 0 };
-float volts;
-
-if (motor_status_voltage_from_phys(12.34f, &status.voltage) == PCF_OK) {
-    volts = motor_status_voltage_to_phys(status.voltage);
-}
-```
-
-The raw value is the nearest one: here 1234. A physical value that does not fit in the
-field gives `PCF_ERR_OUT_OF_RANGE`, and nothing is written.
-
-`phys_type` is the C type of the physical value, and must be given. A `float` is faster on
-many microcontrollers, but has only 24 bits of precision: it is enough for integers of 8
-and 16 bits, while with the ones of 32 bits it can lose some units when the raw value
-reaches a few million. There a `double` is needed.
-
-### Message IDs
-
-The ID of a message is a constant added with `id_u8`, `id_u16` or `id_u32`. Its name is
-free:
-
-```python
-from pycframe import Packet, Protocol
-
-status = Packet("status")
-status.u8("sync", const=0xAA)
-status.id_u8("opcode", 0x21)
-status.u32("rpm")
-
-command = Packet("command")
-command.u8("sync", const=0xAA)
-command.id_u8("opcode", 0x22)
-command.u8("mode")
-
-Protocol("motor", [status, command]).generate(pack_unpack=True)
-```
-
-The functions that [pack and unpack](#pack-and-unpack) then include `motor_unpack()`,
-which reads the ID, unpacks the right message and tells which one it is:
-
-```c
-motor_message_t message;
-
-if (motor_unpack(&message, buf, length, &consumed) == PCF_OK) {
-    switch (message.opcode) {
-    case MOTOR_STATUS_OPCODE:
-        /* use message.data.status */
-        break;
-    case MOTOR_COMMAND_OPCODE:
-        /* use message.data.command */
-        break;
-    default:
-        break;
-    }
-}
-```
-
-`data` is a `union`: only the member of the message received has a meaning. An ID that no
-message has gives `PCF_ERR_UNKNOWN_ID`.
-
-The IDs of a protocol have the same name, type and position, and different values. A
-message can also have none: it is not recognized by `motor_unpack()`, and a comment in
-the header says so. A packet with an ID cannot be inside another one.
-
-### Enums
-
-An `Enum` is defined once and used by any number of fields, with one method for
-each integer type:
-
-```python
-from pycframe import Enum, Packet, Protocol
-
-direction = Enum("direction", {"FORWARD": 0, "REVERSE": 1})
-
-command = Packet("command")
-command.enum_u8("left", direction)
-command.enum_u8("right", direction)
-command.array_enum_u8("history", direction, 10, var_length=True)
-
-Protocol("motor", [command]).generate()
-```
-
-The fields are stored as integers (`uint8_t`), with one constant per value, such
-as `MOTOR_DIRECTION_FORWARD`. An enum has the same size in the whole protocol.
-
-### Bitfields
-
-A bitfield divides an unsigned integer into groups of bits, added one at a time to
-the object returned by `bitfield_u8`..`bitfield_u64`:
-
-```python
-from pycframe import Packet, Protocol
-
-report = Packet("report")
-flags = report.bitfield_u8("flags")
-flags.bit("ready")
-flags.bits("mode", 3)
-flags.reserved(4)
-
-Protocol("motor", [report]).generate()
-```
-
-The groups must fill the integer exactly: unused bits are declared with
-`reserved()`. The first group starts from bit 0, or from the most significant bit
-with `bitfield_u8("flags", bit_order="msb")`. In C the field is a sub-struct with
-one member per group, such as `flags.mode`; reserved bits have no member.
-
-### Reserved bytes
-
-Bytes with no meaning, such as the padding before a `u32`, are added with
-`reserved_u8`..`reserved_u64`:
-
-```python
-from pycframe import Packet, Protocol
-
-report = Packet("report")
-report.u8("mode")
-report.reserved_u8()
-report.reserved_u16(0x1234, endian="big")
-report.u32("rpm")
-
-Protocol("motor", [report]).generate()
-```
-
-They have no name and no member in the struct. Their value is 0 if not given: it is
-always written on pack, and ignored on unpack.
-
-### CRC and checksums
-
-A CRC, or a simple checksum, is a field, added where it is on the wire. The method
-gives its size, the second argument the algorithm:
-
-```python
-from pycframe import Packet, Protocol
-
-status = Packet("status")
-status.u8("sync", const=0xAA)
-status.u8("mode")
-status.u32("rpm")
-status.crc_u16("crc", "modbus", start="mode")
-
-Protocol("motor", [status]).generate(pack_unpack=True)
-```
-
-It covers all the bytes before it in the same packet, or those from the field `start`:
-here `mode` and `rpm`. In a [nested packet](#nested-packets) it covers the bytes of that
-packet only, also when there is an array of them.
-
-| Method | Algorithm | Meaning | Result for `"123456789"` |
-|--------|-----------|---------|--------------------------|
-| `crc_u8` | `smbus` | CRC | `0xF4` |
-| `crc_u8` | `xor` | XOR of the bytes | `0x31` |
-| `crc_u8` | `sum` | Sum of the bytes, lowest 8 bits | `0xDD` |
-| `crc_u8` | `sum_ones` | The same with every bit inverted | `0x22` |
-| `crc_u8` | `sum_twos` | The same with the sign changed: added to the bytes it gives 0 | `0x23` |
-| `crc_u16` | `modbus` | CRC | `0x4B37` |
-| `crc_u16` | `ccitt_false` | CRC | `0x29B1` |
-| `crc_u16` | `xmodem` | CRC | `0x31C3` |
-| `crc_u32` | `crc32` | CRC | `0xCBF43926` |
-
-The struct has no member for it: pack computes the value, and unpack refuses a wrong
-one with `PCF_ERR_BAD_CRC`. A corrupted message can also give another error, for example
-if the wrong byte is a length.
-
-### Nested packets
-
-A packet can be a field of other packets, alone or in an array:
-
-```python
-from pycframe import Packet, Protocol
-
-reading = Packet("reading")
-reading.u8("channel")
-reading.i16("value")
-
-report = Packet("report")
-report.struct("last", reading)
-report.array_struct("log", reading, 10, var_length=True)
-
-Protocol("motor", [report]).generate()
-```
-
-In C each packet has its own type, here `motor_reading_t` and `motor_report_t`.
-Only the messages are listed in `Protocol`: the packets they contain are generated
-as well.
-
-### Byte order
-
-The fields are little-endian by default. Another order is given for the whole
-protocol, or for a single field of more than one byte:
-
-```python
-from pycframe import Packet, Protocol
-
-report = Packet("report")
-report.u16("voltage")
-report.u16("legacy_id", endian="little")
-
-Protocol("motor", [report], endian="big").generate()
-```
-
-In an array the order applies to each element, and to the field with its length.
-The byte order belongs to the message on the wire: it changes the functions that
-pack and unpack the message, not its type in C.
-
-### Pack and unpack
-
-With `pack_unpack=True`, PyCFrame also generates the functions that turn each
-message into bytes and back:
+With `pack_unpack=True`, PyCFrame also generates the functions that turn each message
+into bytes and back:
 
 ```python
 from pycframe import Packet, Protocol
@@ -341,64 +76,48 @@ from pycframe import Packet, Protocol
 status = Packet("status")
 status.u32("rpm")
 status.bool8("ready")
+status.array_u8("data", 16, var_length=True)
+status.crc_u16("crc", "modbus")
 
-Protocol("motor", [status]).generate(pack_unpack=True)
+motor = Protocol("motor", [status])
+motor.generate(pack_unpack=True)
 ```
 
-In C:
+The folder `output` then also has `motor_proto.c` and the runtime shared by all the
+protocols, `pcf_runtime.h` and `pcf_runtime.c`, to be compiled with the firmware. In
+C:
 
 ```c
-motor_status_t status = { 1500u, true };
+motor_status_t status = { 1500u, true, 2u, { 0x10u, 0x20u } };
 uint8_t buf[MOTOR_STATUS_MAX_SIZE];
 size_t length;
+size_t consumed;
 
 if (motor_status_pack(&status, buf, sizeof buf, &length) == PCF_OK) {
-    /* send length bytes of buf */
+    /* send the first length bytes of buf */
+}
+
+if (motor_status_unpack(&status, buf, length, &consumed) == PCF_OK) {
+    /* the message is valid: use status */
 }
 ```
 
-`motor_status_unpack(&status, buf, length, &consumed)` does the opposite. In a
-`bool8` every byte other than 0 is `true`. An enum with a value that is not one of
-its own is refused by both functions, with `PCF_ERR_BAD_ENUM`. After an error
-nothing has been written: neither the struct nor the buffer.
+Pack computes the CRC and unpack checks it. After an error nothing has been written:
+neither the struct nor the buffer.
 
-A field with `const` that has another value is refused by both functions, with
-`PCF_ERR_BAD_CONST`.
+## Documentation
 
-A group of a bitfield with a value too large for its bits is refused by pack, with
-`PCF_ERR_BAD_BITS`. Reserved bits and bytes are ignored on unpack.
+- [Describing the messages](docs/messages.md): numbers, arrays, enums, bitfields,
+  reserved bytes, constants, nested packets, byte order, CRCs and checksums, message
+  IDs, physical values.
+- [The generated C code](docs/generated-code.md): files, types, how to pack and
+  unpack, errors, how to recognize a message by its ID, what the code needs from the
+  compiler, limits.
+- [Reference](docs/reference.md): every method with its arguments, the generated
+  names, the status codes and the parameters of the CRCs.
 
-Of a variable-length array only the valid elements are on the wire, and the buffer
-needs only the bytes of the message; `MOTOR_STATUS_MAX_SIZE` is always enough. A
-length above the maximum gives `PCF_ERR_LEN_OVERFLOW`. On unpack, the elements after
-the received length keep their old value.
-
-Arrays can be nested up to three levels, such as an array inside an array of packets
-inside another one. The header alone has no limit.
-
-The folder also contains `motor_proto.c`, to be compiled with the firmware, and
-`pcf_runtime.h`, which is the same for all the protocols. A protocol with a
-[CRC or a checksum](#crc-and-checksums) has `pcf_runtime.c` too, to be compiled once.
-It contains all the algorithms: the ones not needed can be left out by defining, for
-every file, macros such as `PCF_NO_CRC32` or `PCF_NO_CRC8_XOR`.
-
-The headers can be included from C++ too: the functions are declared inside
-`extern "C"`. The `.c` files are compiled as C.
-
-### Generated files
-
-`generate()` writes in the folder `output`, inside the current one, and creates it
-if missing. Another folder can be given: `motor.generate("src/generated")`. A file
-that has not changed is not written again, so `make` does not compile it for
-nothing. `generate_header()` returns the text without writing it.
-
-### Names
-
-Every generated name starts with the name of the protocol: types are lowercase
-(`motor_status_t`), constants are uppercase (`MOTOR_DIRECTION_FORWARD`). Invalid C
-identifiers, and values that would give the same constant, are errors.
-
-The design decisions are recorded in [docs/decisions.md](docs/decisions.md).
+The changes of each version are in [CHANGELOG.md](CHANGELOG.md), and the design
+decisions in [docs/decisions.md](docs/decisions.md).
 
 ## Development
 
