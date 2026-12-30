@@ -179,6 +179,10 @@ Documentation, code comments and commit messages are written in English.
 ## 11. README
 
 - In English, it presents the project to people who find it on GitHub: what it
-  does, why to use it, quick start, then details, development and license. It
-  does not describe features that do not exist yet. It is also the `readme` of
-  `pyproject.toml`.
+  does, why to use it, quick start, then the links to the manual, development and
+  license. It does not describe features that do not exist yet. It is also the
+  `readme` of `pyproject.toml`.
+- The manual is in `docs/messages.md`, `docs/generated-code.md` and
+  `docs/reference.md`. A change to what PyCFrame does is described there in the
+  same branch. `tests/test_documentation.py` runs the examples of these pages and
+  of the README, and checks their links.
